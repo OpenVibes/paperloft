@@ -4,8 +4,8 @@ const body = document.getElementById("body");
 const fileEl = document.getElementById("file");
 const meta = document.getElementById("meta");
 const dl = document.getElementById("dl");
-const REPO = "https://github.com/OpenVibes/notessync-ai/blob/main/";
-const RAW = "https://raw.githubusercontent.com/OpenVibes/notessync-ai/main/";
+const REPO = "https://github.com/OpenVibes/paperloft/blob/main/";
+const RAW = "https://raw.githubusercontent.com/OpenVibes/paperloft/main/";
 
 let variants = [];
 let current = 0;
@@ -29,7 +29,7 @@ function fixUrl(url, isImage) {
   const m = clean.match(/^docs\/images\/(.+)$/);
   if (m) return "images/" + m[1];
   if (isImage) return RAW + clean;
-  if (clean.startsWith("../../")) return "https://github.com/OpenVibes/notessync-ai/" + clean.slice(6);
+  if (clean.startsWith("../../")) return "https://github.com/OpenVibes/paperloft/" + clean.slice(6);
   return REPO + clean;
 }
 

@@ -1,12 +1,12 @@
 <div align="center">
 
-# NotesSync AI
+# Paperloft
 
 **Self-hosted, offline-first Notion-style notes — synced across macOS & Android, searchable via hybrid RAG, and editable by AI over MCP.**
 
 Write on your Mac or Android device with zero cloud lock-in, keep everything indexed locally with Ollama, and let Claude Code or Claude Desktop read and edit notes through `/mcp`.
 
-[![Release v0.1.0](https://img.shields.io/badge/release-v0.1.0-0969da?style=flat-square)](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)
+[![Release v0.1.0](https://img.shields.io/badge/release-v0.1.0-0969da?style=flat-square)](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2da44e?style=flat-square)](LICENSE)
 [![macOS 14+ Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-000000?style=flat-square&logo=apple&logoColor=white)](#platform-setup)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](#platform-setup)
@@ -19,7 +19,7 @@ Write on your Mac or Android device with zero cloud lock-in, keep everything ind
   <a href="#architecture">Architecture</a> &nbsp;·&nbsp;
   <a href="#platform-setup">Platform Setup</a> &nbsp;·&nbsp;
   <a href="#connect-your-ai-via-mcp">MCP &amp; 14 AI Tools</a> &nbsp;·&nbsp;
-  <a href="https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0">Download v0.1.0</a>
+  <a href="https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0">Download v0.1.0</a>
 </p>
 
 </div>
@@ -32,7 +32,7 @@ Write on your Mac or Android device with zero cloud lock-in, keep everything ind
   <tr>
     <td width="50%" align="center" valign="top">
       <a href="docs/images/mac-page.png">
-        <img src="docs/images/mac-page.png" alt="NotesSync AI macOS block editor with nested sidebar page tree, conflict badge, and sync status" width="100%" />
+        <img src="docs/images/mac-page.png" alt="Paperloft macOS block editor with nested sidebar page tree, conflict badge, and sync status" width="100%" />
       </a>
       <br />
       <strong>Block Editor, Page Tree &amp; Conflict Badges</strong>
@@ -41,7 +41,7 @@ Write on your Mac or Android device with zero cloud lock-in, keep everything ind
     </td>
     <td width="50%" align="center" valign="top">
       <a href="docs/images/mac-ai.png">
-        <img src="docs/images/mac-ai.png" alt="NotesSync AI Ask AI side panel with cited sources and offline connection notice" width="100%" />
+        <img src="docs/images/mac-ai.png" alt="Paperloft Ask AI side panel with cited sources and offline connection notice" width="100%" />
       </a>
       <br />
       <strong>Ask AI with Numbered Citations</strong>
@@ -52,7 +52,7 @@ Write on your Mac or Android device with zero cloud lock-in, keep everything ind
   <tr>
     <td width="50%" align="center" valign="top">
       <a href="docs/images/mac-switcher.png">
-        <img src="docs/images/mac-switcher.png" alt="NotesSync AI Cmd+K quick switcher showing recent pages and parent breadcrumbs" width="100%" />
+        <img src="docs/images/mac-switcher.png" alt="Paperloft Cmd+K quick switcher showing recent pages and parent breadcrumbs" width="100%" />
       </a>
       <br />
       <strong>Instant ⌘K Quick Switcher</strong>
@@ -61,7 +61,7 @@ Write on your Mac or Android device with zero cloud lock-in, keep everything ind
     </td>
     <td width="50%" align="center" valign="top">
       <a href="docs/images/mac-trash.png">
-        <img src="docs/images/mac-trash.png" alt="NotesSync AI Trash view showing Restore, Delete forever, and Empty Trash controls" width="100%" />
+        <img src="docs/images/mac-trash.png" alt="Paperloft Trash view showing Restore, Delete forever, and Empty Trash controls" width="100%" />
       </a>
       <br />
       <strong>Safe Trash &amp; Subtree Restore</strong>
@@ -141,7 +141,7 @@ flowchart LR
 
 ## Platform Setup
 
-> **Prebuilt Release (`v0.1.0`)**: Download `NotesSync-AI-0.1.0.dmg` (macOS 14+ Apple Silicon) and `NotesSync-AI-0.1.0.apk` (Android 10+) from the [v0.1.0 Release](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0). Because the apps talk plain HTTP, run your server on a private network such as [Tailscale](https://tailscale.com) rather than exposing port `8800` publicly.
+> **Prebuilt Release (`v0.1.0`)**: Download `Paperloft-AI-0.1.0.dmg` (macOS 14+ Apple Silicon) and `Paperloft-AI-0.1.0.apk` (Android 10+) from the [v0.1.0 Release](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0). Because the apps talk plain HTTP, run your server on a private network such as [Tailscale](https://tailscale.com) rather than exposing port `8800` publicly.
 
 <details>
 <summary><strong>🐳 Server Setup — Docker Compose + Ollama (<code>server/</code>)</strong></summary>
@@ -202,8 +202,8 @@ flowchart LR
 **Requirements:** macOS 14+ on Apple Silicon (for building from source: Swift 6 toolchain via Xcode or Command Line Tools; Pillow only if regenerating `AppIcon.icns`).
 
 1. **Install from Release (`v0.1.0`):**
-   - Download `NotesSync-AI-0.1.0.dmg` from [Release v0.1.0](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0) and drag **NotesSync AI** to Applications.
-   - The app is ad-hoc signed and not notarized. On first launch, right-click the app and choose **Open** (or clear quarantine with `xattr -dr com.apple.quarantine "/Applications/NotesSync AI.app"`).
+   - Download `Paperloft-AI-0.1.0.dmg` from [Release v0.1.0](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0) and drag **Paperloft** to Applications.
+   - The app is ad-hoc signed and not notarized. On first launch, right-click the app and choose **Open** (or clear quarantine with `xattr -dr com.apple.quarantine "/Applications/Paperloft.app"`).
    - Enter your server URL (for example `http://my-server:8800`), then create an account or log in.
 
 2. **Test and build from source:**
@@ -216,7 +216,7 @@ flowchart LR
    apps/macos/build.sh
    ```
 
-   `apps/macos/build.sh` builds the release binary, assembles `apps/macos/dist/NotesSync AI.app`, ad-hoc signs it, and packages `apps/macos/dist/NotesSync-AI-0.1.0.dmg`.
+   `apps/macos/build.sh` builds the release binary, assembles `apps/macos/dist/Paperloft.app`, ad-hoc signs it, and packages `apps/macos/dist/Paperloft-AI-0.1.0.dmg`.
 
    See [`apps/macos/README.md`](apps/macos/README.md) for keyboard shortcuts, live-server test flags, and local SQLite paths.
 
@@ -228,7 +228,7 @@ flowchart LR
 **Requirements:** Android 10+ (API 29+) to install (for building from source: JDK 21 and Android SDK platform 35 with build-tools 36).
 
 1. **Install from Release (`v0.1.0`):**
-   - Download `NotesSync-AI-0.1.0.apk` from [Release v0.1.0](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0), open it on your device, and allow installing from that source.
+   - Download `Paperloft-AI-0.1.0.apk` from [Release v0.1.0](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0), open it on your device, and allow installing from that source.
    - Enter your server URL (for example `http://my-server:8800`), then create an account or log in.
 
 2. **Test and build from source:**
@@ -241,7 +241,7 @@ flowchart LR
 
    - `test` runs unit tests across `:markdown` and `:app`.
    - `debug` outputs `apps/android/app/build/outputs/apk/debug/app-debug.apk`.
-   - `release` outputs `apps/android/dist/NotesSync-AI-0.1.0.apk` and signs it if `apps/android/keystore/keystore.properties` exists (create a release key once with `apps/android/make-key.sh`).
+   - `release` outputs `apps/android/dist/Paperloft-AI-0.1.0.apk` and signs it if `apps/android/keystore/keystore.properties` exists (create a release key once with `apps/android/make-key.sh`).
 
    Notes live locally in Room (`notessync.db`) with FTS4 search, WorkManager runs periodic sync every 15 minutes (plus expedited sync after offline edits), and session tokens are encrypted with `AndroidKeyStore` (AES-256-GCM).
 

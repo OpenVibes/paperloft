@@ -3,8 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NotesSync AI: notes on your own server that your AI can read</title>
+<title>Paperloft: your notes, under your own roof</title>
 <meta name="description" content="A self-hosted, offline-first notes app for macOS and Android. Sync through your own server, search by meaning, ask questions of your notes, and let Claude edit them through MCP.">
+<meta name="theme-color" content="#2A3BD6">
+<meta property="og:title" content="Paperloft">
+<meta property="og:description" content="Your notes, under your own roof. Offline-first notes for Mac and Android, synced through your own server, with local AI and an MCP server for Claude.">
+<meta property="og:image" content="https://openvibes.github.io/paperloft/images/mac-table.png">
+<meta property="og:type" content="website">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,12 +19,12 @@
 <body>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="26" height="26">NotesSync AI</a>
+    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="26" height="26">Paperloft</a>
     <nav aria-label="Main">
       <a href="./" aria-current="page">Home</a>
       <a href="product.html">Product</a>
       <a href="readmes.html">README variants</a>
-      <a class="gh" href="https://github.com/OpenVibes/notessync-ai">GitHub</a>
+      <a class="gh" href="https://github.com/OpenVibes/paperloft">GitHub</a>
     </nav>
   </div>
 </header>
@@ -28,9 +33,10 @@
   <section class="hero">
     <div class="wrap">
       <h1>Notes on your own server that your AI can read.</h1>
-      <p class="lede">NotesSync AI is a Notion-style notes app for Mac and Android that keeps working offline, syncs through a server you run, and lets Claude search and edit your pages through MCP.</p>
+      <p class="lede">Paperloft is a Notion-style notes app for Mac and Android that keeps working offline, syncs through a server you run, and lets Claude search and edit your pages through MCP.</p>
       <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0">Download v0.1.0</a>
+        <a class="btn btn-primary" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-mac.dmg">Download for Mac</a>
+        <a class="btn btn-ghost" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-android.apk">Android APK</a>
         <a class="btn btn-ghost" href="product.html">See how it works</a>
       </div>
       <p class="fine">Free and open source under the MIT license. macOS 14+ on Apple silicon, Android 10+.</p>
@@ -46,7 +52,7 @@
         </div>
 
         <div class="pane">
-          <div class="pane-bar"><span class="dots"><i></i><i></i><i></i></span>NotesSync AI for Mac<span class="status" id="mac-status">Synced</span></div>
+          <div class="pane-bar"><span class="dots"><i></i><i></i><i></i></span>Paperloft for Mac<span class="status" id="mac-status">Synced</span></div>
           <div class="note">
             <div class="emoji" aria-hidden="true">🧺</div>
             <h3>Groceries</h3>
@@ -97,7 +103,7 @@
         <div>
           <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l5-5-5-5M12 19h8"/></svg></div>
           <h3>Your AI, through MCP</h3>
-          <p>Claude Code or Claude Desktop gets 14 tools to search, read, create and edit pages. Its edits sync like anyone else's.</p>
+          <p>Claude Code or Claude Desktop gets 20 tools to search, read, create and edit pages, and to build tables. Its edits sync like anyone else's.</p>
         </div>
       </div>
     </div>
@@ -135,6 +141,17 @@
     </div>
   </section>
 
+  <section class="band" aria-label="Tables">
+    <div class="wrap split">
+      <div>
+        <h2>Tables that stay tables.</h2>
+        <p class="intro">Type <code>/table</code> and you get a real grid: click a cell to edit it, Tab to the next one, right-click to add rows and columns or align a column. On the phone it's a tap and the keyboard's Next key.</p>
+        <p style="color:var(--slate);max-width:52ch;margin:0">Ask Claude for a comparison and it builds one with <code>create_table</code>, then edits single cells with <code>update_table</code>. Underneath it's a plain Markdown table, written the same way by every app.</p>
+      </div>
+      <img class="shot" src="images/mac-table.png" alt="A Reading plan page in the Mac app with a four-column table of books, pages, ratings and status, and Ask AI answering with a table" loading="lazy" width="1600" height="1025">
+    </div>
+  </section>
+
   <section class="band">
     <div class="wrap">
       <h2>Runs on a machine you already have.</h2>
@@ -142,8 +159,8 @@
       <ol class="steps">
         <li><div><h3>Pull the two models</h3><pre class="cmd">ollama pull bge-m3
 ollama pull qwen2.5:7b</pre></div></li>
-        <li><div><h3>Start the server</h3><pre class="cmd">git clone https://github.com/OpenVibes/notessync-ai
-cd notessync-ai/server && cp .env.example .env   <span class="c"># set POSTGRES_PASSWORD and JWT_SECRET</span>
+        <li><div><h3>Start the server</h3><pre class="cmd">git clone https://github.com/OpenVibes/paperloft
+cd paperloft/server && cp .env.example .env   <span class="c"># set POSTGRES_PASSWORD and JWT_SECRET</span>
 docker compose up -d --build</pre></div></li>
         <li><div><h3>Install the apps and create your account</h3><p style="margin:0;color:var(--slate)">Open the app, enter <code>http://my-server:8800</code>, and choose Create account. The first account is always allowed.</p></div></li>
         <li><div><h3>Connect Claude</h3><pre class="cmd">claude mcp add --transport http notessync http://my-server:8800/mcp \
@@ -155,11 +172,11 @@ docker compose up -d --build</pre></div></li>
   <section class="band" id="download">
     <div class="wrap">
       <h2>Download</h2>
-      <p class="intro">Version 0.1.0. The apps need a running server to sync with.</p>
+      <p class="intro">Version 0.2.0. The apps need a running server to sync with. Paperloft was called NotesSync AI before 0.2.0.</p>
       <div class="dl">
-        <a class="item" href="https://github.com/OpenVibes/notessync-ai/releases/download/v0.1.0/NotesSync-AI-0.1.0.dmg"><strong>macOS</strong><span>NotesSync-AI-0.1.0.dmg · 2.2 MB · macOS 14+, Apple silicon. Right-click and choose Open the first time.</span></a>
-        <a class="item" href="https://github.com/OpenVibes/notessync-ai/releases/download/v0.1.0/NotesSync-AI-0.1.0.apk"><strong>Android</strong><span>NotesSync-AI-0.1.0.apk · 3.9 MB · Android 10+.</span></a>
-        <a class="item" href="https://github.com/OpenVibes/notessync-ai"><strong>Server and source</strong><span>Docker Compose server, both apps and the sync spec on GitHub.</span></a>
+        <a class="item" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-mac.dmg"><strong>macOS</strong><span>Paperloft-mac.dmg · 2.6 MB · macOS 14+, Apple silicon. Right-click and choose Open the first time.</span></a>
+        <a class="item" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-android.apk"><strong>Android</strong><span>Paperloft-android.apk · 3.9 MB · Android 10+.</span></a>
+        <a class="item" href="https://github.com/OpenVibes/paperloft"><strong>Server and source</strong><span>Docker Compose server, both apps and the sync spec on GitHub.</span></a>
       </div>
     </div>
   </section>
@@ -167,11 +184,11 @@ docker compose up -d --build</pre></div></li>
 
 <footer>
   <div class="wrap">
-    <span>NotesSync AI, MIT license.</span>
+    <span>Paperloft, MIT license. Part of OpenVibes.</span>
     <a href="product.html">Product</a>
     <a href="readmes.html">README variants</a>
-    <a href="https://github.com/OpenVibes/notessync-ai/blob/main/docs/MCP.md">MCP guide</a>
-    <a href="https://github.com/OpenVibes/notessync-ai">GitHub</a>
+    <a href="https://github.com/OpenVibes/paperloft/blob/main/docs/MCP.md">MCP guide</a>
+    <a href="https://github.com/OpenVibes/paperloft">GitHub</a>
   </div>
 </footer>
 

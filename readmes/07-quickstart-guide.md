@@ -1,10 +1,10 @@
 <div align="center">
 
-# NotesSync AI
+# Paperloft
 
 **Self-hosted, offline-first Notion-style notes with hybrid search, local AI, and built-in MCP — up and running in 10 minutes.**
 
-[![Release v0.1.0](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)
+[![Release v0.1.0](https://img.shields.io/badge/release-v0.1.0-blue)](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![macOS 14+ Apple Silicon](https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-black?logo=apple)](apps/macos/README.md)
 [![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)](apps/android/)
@@ -17,10 +17,10 @@
 
 ---
 
-NotesSync AI gives you nested pages, a Markdown block editor, instant local search, and push-then-pull sync across macOS and Android — backed by your own PostgreSQL + pgvector server and local [Ollama](https://ollama.com) models. AI agents like Claude Code and Claude Desktop can search, read, and edit your notes over the built-in `/mcp` endpoint, and every edit syncs back to your devices automatically.
+Paperloft gives you nested pages, a Markdown block editor, instant local search, and push-then-pull sync across macOS and Android — backed by your own PostgreSQL + pgvector server and local [Ollama](https://ollama.com) models. AI agents like Claude Code and Claude Desktop can search, read, and edit your notes over the built-in `/mcp` endpoint, and every edit syncs back to your devices automatically.
 
 <p align="center">
-  <img src="docs/images/mac-page.png" alt="NotesSync AI macOS editor showing the sidebar page tree, nested blocks, checkboxes, callouts, and sync status" width="820">
+  <img src="docs/images/mac-page.png" alt="Paperloft macOS editor showing the sidebar page tree, nested blocks, checkboxes, callouts, and sync status" width="820">
 </p>
 
 ### What you're setting up
@@ -45,8 +45,8 @@ Check off what you need before starting the timer (~10 minutes total, mostly wai
   - [ ] **[Ollama](https://ollama.com)** installed and running
   - [ ] `git`, `curl`, and `openssl`
 - [ ] **At least one client**:
-  - [ ] **Mac**: macOS 14+ on Apple Silicon ([download `.dmg`](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0))
-  - [ ] **Android**: Android 10+ phone or tablet ([download `.apk`](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0))
+  - [ ] **Mac**: macOS 14+ on Apple Silicon ([download `.dmg`](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0))
+  - [ ] **Android**: Android 10+ phone or tablet ([download `.apk`](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0))
   - [ ] *(Optional)* **Claude Code** or **Claude Desktop** for MCP access
 - [ ] *(Recommended for syncing away from home)* **Tailscale** installed on your server and devices so you can use a private hostname like `http://my-server:8800` without exposing port `8800` to the internet.
 
@@ -56,7 +56,7 @@ Check off what you need before starting the timer (~10 minutes total, mostly wai
 
 ### Step 1: Pull the local AI models (~3 min)
 
-NotesSync AI uses `bge-m3` (1024-dim embeddings for hybrid search and related pages) and `qwen2.5:7b` (for Ask AI citations and inline rewrite actions).
+Paperloft uses `bge-m3` (1024-dim embeddings for hybrid search and related pages) and `qwen2.5:7b` (for Ask AI citations and inline rewrite actions).
 
 - [ ] Make sure Ollama is running on your server host (`ollama serve` if it isn't already running as a background service)
 - [ ] Pull both models:
@@ -82,8 +82,8 @@ ollama list
 - [ ] Clone the repository on your server host:
 
 ```bash
-git clone https://github.com/OpenVibes/notessync-ai.git
-cd notessync-ai
+git clone https://github.com/OpenVibes/paperloft.git
+cd paperloft
 ```
 
 - [ ] Copy the example environment file, build, and start PostgreSQL (`pgvector/pgvector:pg17`) + the FastAPI server:
@@ -121,13 +121,13 @@ curl http://localhost:8800/api/v1/health
 
 ### Step 3: Install the apps and create your account (~2 min)
 
-Download the installers for **v0.1.0** from **[GitHub Releases](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)**.
+Download the installers for **v0.1.0** from **[GitHub Releases](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)**.
 
 #### macOS (macOS 14+, Apple Silicon)
 
-- [ ] Download `NotesSync-AI-0.1.0.dmg` from [Release v0.1.0](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0).
-- [ ] Open the `.dmg` and drag **NotesSync AI** into **Applications**.
-- [ ] **First launch only**: right-click **NotesSync AI** in Applications and choose **Open** (the build is ad-hoc signed, not notarized — see [macOS Gatekeeper](#macos-gatekeeper-blocks-the-app) if blocked).
+- [ ] Download `Paperloft-AI-0.1.0.dmg` from [Release v0.1.0](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0).
+- [ ] Open the `.dmg` and drag **Paperloft** into **Applications**.
+- [ ] **First launch only**: right-click **Paperloft** in Applications and choose **Open** (the build is ad-hoc signed, not notarized — see [macOS Gatekeeper](#macos-gatekeeper-blocks-the-app) if blocked).
 - [ ] Fill in the login sheet:
   - **Server**: `http://my-server:8800` *(your server's Tailscale hostname or local address)*
   - **Username**: `3–32` lowercase characters (`[a-z0-9_.-]`)
@@ -139,7 +139,7 @@ The login sheet closes, the sidebar opens with your workspace, and the sync indi
 
 #### Android (Android 10+)
 
-- [ ] Download `NotesSync-AI-0.1.0.apk` from [Release v0.1.0](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0) on your Android device.
+- [ ] Download `Paperloft-AI-0.1.0.apk` from [Release v0.1.0](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0) on your Android device.
 - [ ] Tap the `.apk` to install it and enable **Allow from this source** when Android prompts about unknown apps (see [Android unknown sources](#android-refuses-to-install-the-apk-unknown-sources)).
 - [ ] On the login screen, select **Create account** (first device) or **Sign in** (additional devices).
 - [ ] Enter **Server URL** (`http://my-server:8800`), **Username**, and **Password**, then tap the submit button.
@@ -199,7 +199,7 @@ claude mcp add --transport http notessync http://my-server:8800/mcp --header "Au
 - [ ] Start a new Claude Code session and run `/mcp`.
 
 **Expected output:**
-`notessync` shows as connected with 14 tools available. Try asking: *"List my pages in NotesSync and summarize my getting started notes."*
+`notessync` shows as connected with 14 tools available. Try asking: *"List my pages in Paperloft and summarize my getting started notes."*
 
 <details>
 <summary><strong>Option C: Connect Claude Desktop (via <code>mcp-remote</code>)</strong></summary>
@@ -290,8 +290,8 @@ Prefer to compile locally or run the test suites instead of using the v0.1.0 rel
 | Component | Requirements | Build & Test Commands | Output |
 |---|---|---|---|
 | **Server** | Docker + Compose | `cd server && docker compose up -d --build`<br>`cd server && docker compose exec api python -m pytest` | FastAPI + Postgres containers on port `8800` (DB localhost-only on `5433`) |
-| **macOS** | macOS 14+, Swift 6 toolchain (Xcode or CLT), Pillow (first icon build only) | `cd apps/macos && swift test`<br>`./apps/macos/build.sh` | `apps/macos/dist/NotesSync AI.app`<br>`apps/macos/dist/NotesSync-AI-0.1.0.dmg` |
-| **Android** | JDK 21, Android SDK (platform 35, build-tools 36) | `./apps/android/build.sh test`<br>`./apps/android/build.sh debug`<br>`./apps/android/build.sh release` | `app-debug.apk` or<br>`apps/android/dist/NotesSync-AI-0.1.0.apk` |
+| **macOS** | macOS 14+, Swift 6 toolchain (Xcode or CLT), Pillow (first icon build only) | `cd apps/macos && swift test`<br>`./apps/macos/build.sh` | `apps/macos/dist/Paperloft.app`<br>`apps/macos/dist/Paperloft-AI-0.1.0.dmg` |
+| **Android** | JDK 21, Android SDK (platform 35, build-tools 36) | `./apps/android/build.sh test`<br>`./apps/android/build.sh debug`<br>`./apps/android/build.sh release` | `app-debug.apk` or<br>`apps/android/dist/Paperloft-AI-0.1.0.apk` |
 
 <details>
 <summary><strong>Note on Android release signing</strong></summary>
@@ -335,7 +335,7 @@ Keep a backup of `apps/android/keystore/` — future Android updates must be sig
 
 **Symptom:** macOS says *"Can't reach `http://my-server:8800`"*, Android reports a connection error, or `mcp-remote` in Claude Desktop rejects plain HTTP.
 
-**Why:** NotesSync AI speaks plain HTTP inside a private network (like [Tailscale](https://tailscale.com) or your LAN) instead of exposing port `8800` to the public internet. Both native apps already allow cleartext HTTP (`NSAllowsArbitraryLoads` on macOS; `cleartextTrafficPermitted="true"` in `network_security_config.xml` on Android).
+**Why:** Paperloft speaks plain HTTP inside a private network (like [Tailscale](https://tailscale.com) or your LAN) instead of exposing port `8800` to the public internet. Both native apps already allow cleartext HTTP (`NSAllowsArbitraryLoads` on macOS; `cleartextTrafficPermitted="true"` in `network_security_config.xml` on Android).
 
 **Fix:**
 1. Verify Tailscale (or your local Wi-Fi/LAN) is connected on **both** the server and the client device.
@@ -347,23 +347,23 @@ Keep a backup of `apps/android/keystore/` — future Android updates must be sig
 
 ### macOS Gatekeeper blocks the app
 
-**Symptom:** macOS refuses to open **NotesSync AI** on first launch because it is from an unidentified developer / not notarized.
+**Symptom:** macOS refuses to open **Paperloft** on first launch because it is from an unidentified developer / not notarized.
 
 **Fix:**
-- **GUI:** Open **Applications**, **right-click** (or Control-click) **NotesSync AI**, choose **Open**, and click **Open** in the confirmation dialog.
+- **GUI:** Open **Applications**, **right-click** (or Control-click) **Paperloft**, choose **Open**, and click **Open** in the confirmation dialog.
 - **Terminal:** Remove the quarantine attribute:
   ```bash
-  xattr -dr com.apple.quarantine "/Applications/NotesSync AI.app"
+  xattr -dr com.apple.quarantine "/Applications/Paperloft.app"
   ```
 
 > [!NOTE]
-> The macOS release is ad-hoc signed. If you rebuild from source and replace `/Applications/NotesSync AI.app`, macOS may ask once for Keychain access because the Keychain item is tied to the app signature.
+> The macOS release is ad-hoc signed. If you rebuild from source and replace `/Applications/Paperloft.app`, macOS may ask once for Keychain access because the Keychain item is tied to the app signature.
 
 ---
 
 ### Android refuses to install the APK (unknown sources)
 
-**Symptom:** Tapping `NotesSync-AI-0.1.0.apk` shows a security warning and blocks installation.
+**Symptom:** Tapping `Paperloft-AI-0.1.0.apk` shows a security warning and blocks installation.
 
 **Fix:**
 1. Requires **Android 10 (API 29) or later**.
@@ -397,7 +397,7 @@ Keep a backup of `apps/android/keystore/` — future Android updates must be sig
 ## FAQ
 
 <details>
-<summary><strong>Does NotesSync AI work completely offline?</strong></summary>
+<summary><strong>Does Paperloft work completely offline?</strong></summary>
 
 Yes. After your first login, both apps store every note locally (SQLite + FTS5 on macOS; Room + FTS4 on Android) and autosave every edit immediately. Offline, you can read, write, reorder, favorite, trash/restore, and run local full-text search. When connectivity returns, push-then-pull sync catches up automatically. Only Ask AI, AI rewrite actions, Related pages, and semantic/hybrid search require the server.
 

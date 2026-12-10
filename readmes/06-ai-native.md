@@ -1,5 +1,5 @@
 <div align="center">
-  <h1>NotesSync AI</h1>
+  <h1>Paperloft</h1>
   <p>
     <strong>Your notes, readable and editable by your AI.</strong><br />
     A self-hosted, offline-first Notion-style workspace with a built-in MCP server, local RAG, and native macOS &amp; Android apps.
@@ -7,7 +7,7 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-2563eb?style=flat-square" alt="Release v0.1.0" /></a>
+  <a href="https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/release-v0.1.0-2563eb?style=flat-square" alt="Release v0.1.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/MCP-14_tools_at_%2Fmcp-7c3aed?style=flat-square" alt="MCP 14 tools at /mcp" />
   <img src="https://img.shields.io/badge/macOS-14%2B_(Apple_Silicon)-111827?style=flat-square" alt="macOS 14+ Apple Silicon" />
@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/stack-FastAPI_%C2%B7_pgvector_%C2%B7_Ollama-475569?style=flat-square" alt="FastAPI pgvector Ollama" />
 </p>
 
-Most note apps bolt on a read-only chatbot or trap your knowledge behind a cloud API. **NotesSync AI treats your AI as a first-class collaborator.**
+Most note apps bolt on a read-only chatbot or trap your knowledge behind a cloud API. **Paperloft treats your AI as a first-class collaborator.**
 
 Connect Claude Code, Claude Desktop, or any MCP client straight to your self-hosted sync server over Streamable HTTP (`/mcp`). Your AI can search your workspace semantically, read full pages with line numbers, make atomic surgical edits, organize your page tree, and synthesize new notes—and every edit shows up on your Mac and phone automatically, offline-safe and revision-tracked.
 
@@ -89,7 +89,7 @@ Claude:
 - **`find_related`** queries `pgvector` embeddings to surface semantically connected pages you may have forgotten to link.
 
 > [!TIP]
-> On initialization, the `/mcp` server hands clients explicit instructions covering NotesSync AI's Markdown subset (callouts, nested lists, fenced code blocks, `page://` links) and best practices (`search_notes` → `read_page` → `edit_page`).
+> On initialization, the `/mcp` server hands clients explicit instructions covering Paperloft's Markdown subset (callouts, nested lists, fenced code blocks, `page://` links) and best practices (`search_notes` → `read_page` → `edit_page`).
 
 ---
 
@@ -154,7 +154,7 @@ Your notes stay on infrastructure you control, with clear boundaries around what
 
 ## Built-In AI & Native Apps
 
-Even without an external MCP client, NotesSync AI ships two native clients built against one shared specification ([`docs/CONTRACT.md`](docs/CONTRACT.md)):
+Even without an external MCP client, Paperloft ships two native clients built against one shared specification ([`docs/CONTRACT.md`](docs/CONTRACT.md)):
 
 | Platform | Stack | Local Storage & Offline Search | AI & MCP Features |
 |---|---|---|---|
@@ -165,22 +165,22 @@ Even without an external MCP client, NotesSync AI ships two native clients built
 A calm, distraction-free block editor over a canonical Markdown subset: headings (`# `–`### `), paragraphs, nested bullet/numbered/to-do lists, quotes, GitHub-style callouts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), fenced code blocks, dividers, URL image previews, inline formatting (`⌘B`, `⌘I`, `⌘E`, `⇧⌘X`, `⌘K`), `/` slash menu, and `[Title](page://<id>)` internal page links.
 
 <p align="center">
-  <img src="docs/images/mac-page.png" alt="NotesSync AI macOS block editor and sidebar page tree" width="820" />
+  <img src="docs/images/mac-page.png" alt="Paperloft macOS block editor and sidebar page tree" width="820" />
 </p>
 
 ### Ask AI With Citations & AI Actions
 Ask questions across **All notes** or scoped to **This page** (and its sub-pages). Answers return from your local `qwen2.5:7b` model with clickable `[1]` `[2]` citations, source previews, and one-click **Insert into page** or **Copy**. Select any block or run the sparkles / `/` menu on a whole page for 10 rewrite actions: **Summarize**, **Improve**, **Fix grammar**, **Shorter**, **Longer**, **Continue writing**, **Action items**, **Explain**, **Translate**, or a **Custom** instruction.
 
 <p align="center">
-  <img src="docs/images/mac-ai.png" alt="NotesSync AI Ask AI panel showing cited sources and offline fallback state" width="820" />
+  <img src="docs/images/mac-ai.png" alt="Paperloft Ask AI panel showing cited sources and offline fallback state" width="820" />
 </p>
 
 ### Instant Search (`⌘K`) & Safe Trash
 Online, search blends PostgreSQL full-text search, `pg_trgm` fuzzy matching, and `bge-m3` semantic similarity using reciprocal rank fusion (`k = 60`). Offline, both apps switch seamlessly to SQLite FTS5 / Room FTS4. Deleting a page moves it to **Trash** so subtrees can be restored intact anytime—or deleted forever.
 
 <p align="center">
-  <img src="docs/images/mac-switcher.png" alt="NotesSync AI Cmd+K quick switcher" width="48%" />
-  <img src="docs/images/mac-trash.png" alt="NotesSync AI Trash view with Restore and Delete forever" width="48%" />
+  <img src="docs/images/mac-switcher.png" alt="Paperloft Cmd+K quick switcher" width="48%" />
+  <img src="docs/images/mac-trash.png" alt="Paperloft Trash view with Restore and Delete forever" width="48%" />
 </p>
 
 ---
@@ -216,10 +216,10 @@ curl http://localhost:8800/api/v1/health
 
 ### 2. Install the Apps (`v0.1.0`)
 
-Prebuilt binaries are published on the [**v0.1.0 Release**](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0):
+Prebuilt binaries are published on the [**v0.1.0 Release**](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0):
 
-- **macOS (`NotesSync-AI-0.1.0.dmg`):** Requires macOS 14+ on Apple Silicon. Drag **NotesSync AI** to Applications. Because the release is ad-hoc signed and not notarized, right-click the app and choose **Open** on first launch.
-- **Android (`NotesSync-AI-0.1.0.apk`):** Requires Android 10+. Open the APK on your device and allow installation from that source.
+- **macOS (`Paperloft-AI-0.1.0.dmg`):** Requires macOS 14+ on Apple Silicon. Drag **Paperloft** to Applications. Because the release is ad-hoc signed and not notarized, right-click the app and choose **Open** on first launch.
+- **Android (`Paperloft-AI-0.1.0.apk`):** Requires Android 10+. Open the APK on your device and allow installation from that source.
 
 On first launch, enter your server URL (for example `http://my-server:8800`) and create your account.
 

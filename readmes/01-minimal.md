@@ -1,8 +1,8 @@
 <div align="center">
-  <h1>NotesSync AI</h1>
+  <h1>Paperloft</h1>
   <p>Offline-first notes on your own server — for macOS, Android, and AI.</p>
   <br>
-  <img src="docs/images/mac-page.png" alt="NotesSync AI editor and page tree on macOS" width="820">
+  <img src="docs/images/mac-page.png" alt="Paperloft editor and page tree on macOS" width="820">
 </div>
 
 <br>
@@ -30,7 +30,7 @@
    cd server && cp .env.example .env && docker compose up -d --build
    ```
 
-3. **Install an app** from [Release v0.1.0](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0) (macOS DMG or Android APK) and sign in at `http://my-server:8800`.
+3. **Install an app** from [Release v0.1.0](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0) (macOS DMG or Android APK) and sign in at `http://my-server:8800`.
 
 4. **Connect Claude Code** in **Settings → AI access** on macOS, or from a terminal with an `nsk_` token:
 
@@ -53,7 +53,7 @@ apps/android/build.sh release      # Android APK; also supports: test, debug
 ---
 
 <p align="center">
-  <a href="https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0">Releases</a> ·
+  <a href="https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0">Releases</a> ·
   <a href="docs/CONTRACT.md">Spec</a> ·
   <a href="docs/MCP.md">MCP Guide</a> ·
   <a href="server/README.md">Server</a> ·
