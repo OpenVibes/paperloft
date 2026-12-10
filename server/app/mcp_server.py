@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import contextvars
 import re
 import uuid
@@ -20,16 +22,20 @@ from app.errors import AppError, error_response
 from app.models import Page, User
 from app.schemas import SyncChangeIn, now_utc_ms
 from app.services import ai as ai_service
+from app.services import files as files_service
+from app.services import tables as tables_service
+from app.services import taste as taste_service
 from app.services.merge import canonical_content
 from app.services import pages as pages_service
 from app.services import search as search_service
 from app.services.ollama import OllamaClient
 
-MCP_INSTRUCTIONS = """NotesSync AI MCP Server
+MCP_INSTRUCTIONS = """Paperloft MCP Server (Paperloft was called NotesSync AI before 0.2.0)
 
 Use these tools to read, search, organize, and edit the user's nested Markdown notes.
 
 Workflow:
+- Before you write, rewrite or reformat anything in the notes, call `get_note_taste` once and follow it: it is the user's own description of how they write notes (structure, formatting, tone, how they think).
 - Use `search_notes` followed by `read_page` to find and inspect relevant notes before editing.
 - Use `list_pages` or `get_page_tree` to browse the page hierarchy.
 - Prefer `edit_page` for targeted changes (each `old_text` must match uniquely; pass `expected_rev` to prevent overwriting concurrent edits), `append_to_page` to add content to the end of a page or section, and `update_page` when replacing an entire title or body.
@@ -41,6 +47,9 @@ Markdown subset (all content uses canonical Markdown):
 - Lists: `- ` (2-space nesting), `1. ` (3-space nesting), `- [ ] ` / `- [x] ` (2-space nesting)
 - Quotes (`> `) and GitHub callouts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`)
 - Fenced code blocks (```` ```lang ... ``` ````), images (`![alt](url)`), GFM pipe tables
+- Tables: the apps show pipe tables as real grids. Whenever you present structured data (comparisons, rankings, schedules, items with several attributes), use `create_table` to add one and `update_table` to change one; don't hand-write pipe tables or put them in code blocks. Keep cells short and put longer reasoning in a list under the table.
+- Colors: `[text]{.red}` colors text, `[text]{.bg-yellow}` colors its background (both: `[text]{.red .bg-yellow}`), `==text==` is the yellow highlighter. Colors: gray, brown, orange, yellow, green, blue, purple, pink, red.
+- Uploaded files are linked as `nsfile://<file_id>`: `![alt](nsfile://<id>)` for images, `[📄 name](nsfile://<id>)` for PDFs. Use `import_text` with that id to read the text inside one, and `upload_file` to add a new one.
 - Inline: `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://...)`, and page links `[Title](page://<page-id>)`
 """
 
@@ -72,6 +81,16 @@ def _parse_optional_parent_id(raw: str | None, field_name: str = "parent_id") ->
     if cleaned == "" or cleaned.lower() == "root":
         return None
     return _parse_uuid(cleaned, field_name)
+
+
+def _decode_base64(raw: str) -> bytes:
+    cleaned = raw.strip()
+    if cleaned.startswith("data:") and "," in cleaned:
+        cleaned = cleaned.split(",", 1)[1]
+    try:
+        return base64.b64decode(re.sub(r"\s+", "", cleaned), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ToolError("content_base64 is not valid base64.") from exc
 
 
 def _fmt_ts(dt: datetime | None) -> str:
@@ -252,7 +271,7 @@ class McpAuthASGIApp:
 def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
     """Create the FastMCP server with all §7 tools and its auth-wrapped ASGI app."""
     mcp = FastMCP(
-        name="NotesSync AI",
+        name="Paperloft",
         instructions=MCP_INSTRUCTIONS,
         stateless_http=True,
         streamable_http_path="/",
@@ -832,6 +851,178 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             f"- seq: {p.seq}"
         )
 
+    async def _rewrite_content(page_id: str, change_fn, failure: str):  # type: ignore[no-untyped-def]
+        """Locks the page, runs `change_fn(content) -> (new_content, info)`, saves a revision."""
+        user = _require_user()
+        page_uuid = _parse_uuid(page_id, "page_id")
+        async with _session_factory()() as session:
+            async with session.begin():
+                existing = await session.scalar(
+                    select(Page)
+                    .where(Page.id == page_uuid, Page.user_id == user.id, Page.purged.is_(False))
+                    .with_for_update()
+                )
+                if existing is None:
+                    raise ToolError(f"Page '{page_uuid}' not found.")
+                new_content, info = change_fn(existing.content)
+                change = SyncChangeIn(
+                    id=existing.id,
+                    base_rev=existing.rev,
+                    parent_id=existing.parent_id,
+                    title=existing.title,
+                    icon=existing.icon,
+                    content=canonical_content(new_content),
+                    sort_order=existing.sort_order,
+                    is_favorite=existing.is_favorite,
+                    created_at=existing.created_at,
+                    updated_at=now_utc_ms(),
+                    deleted_at=existing.deleted_at,
+                    purged=False,
+                )
+                res = await pages_service.apply_change(
+                    session, user_id=user.id, change=change, source="mcp", device_id=None
+                )
+                if res.status == "rejected" or res.page is None:
+                    raise ToolError(res.error or failure)
+        return res.page, info
+
+    def _build_table(columns: list[str], rows: list[list[str]], align: list[str] | None) -> tables_service.Table:
+        if not columns or not any(str(c).strip() for c in columns):
+            raise ToolError("columns must name at least one column.")
+        if len(columns) > 20:
+            raise ToolError("A table can have at most 20 columns.")
+        if len(rows) > 500:
+            raise ToolError("A table can have at most 500 rows; split it into several tables.")
+        if any(len(r) > len(columns) for r in rows):
+            raise ToolError("A row has more cells than there are columns; add a column name for each.")
+        bad = [a for a in (align or []) if a not in tables_service.ALIGNS]
+        if bad:
+            raise ToolError(f"align values must be one of {', '.join(tables_service.ALIGNS)}; got {bad[0]!r}.")
+        return tables_service.Table(header=list(columns), align=list(align or []), rows=[list(r) for r in rows])
+
+    @mcp.tool(
+        description=(
+            "Add a table to a page. Use it whenever you present structured data (a comparison, "
+            "ranking, schedule, list of items with several attributes): the apps show it as a real "
+            "grid the user can edit cell by cell. Give the column names and the rows as lists of cell "
+            "strings; cells may use inline Markdown (bold, italic, code, links, page links) but no "
+            "line breaks. Keep cells short (a few words or a number); put longer explanations in a "
+            "list under the table. Numbers read best right-aligned. The table is appended to the end "
+            "of the page, or of the section under `under_heading`, optionally after an `intro` line."
+        )
+    )
+    async def create_table(
+        page_id: Annotated[str, Field(description="UUID of the page.")],
+        columns: Annotated[list[str], Field(description="Column names, left to right (1-20).")],
+        rows: Annotated[
+            list[list[str]],
+            Field(description="Body rows, each a list of cell strings in column order. Short rows are padded."),
+        ],
+        align: Annotated[
+            list[str] | None,
+            Field(description="Optional per-column alignment: 'left', 'center', 'right' or 'none'."),
+        ] = None,
+        under_heading: Annotated[
+            str | None,
+            Field(description="Optional heading title; the table goes at the end of that section."),
+        ] = None,
+        intro: Annotated[
+            str | None,
+            Field(description="Optional one-line paragraph to put right above the table."),
+        ] = None,
+    ) -> str:
+        table = _build_table(columns, rows, align)
+        md = table.serialize()
+        block = (intro.strip() + "\n\n" + md) if intro and intro.strip() else md
+
+        def change(content: str):  # type: ignore[no-untyped-def]
+            new = _append_content_text(content, block, under_heading)
+            return new, len(tables_service.find_tables(canonical_content(new)))
+
+        p, count = await _rewrite_content(page_id, change, "Failed to add the table.")
+        return (
+            f"Added a {table.column_count}-column, {len(table.rows)}-row table to **{p.title or 'Untitled'}** "
+            f"(table {count} on the page).\n"
+            f"- id: `{p.id}`\n- rev: {p.rev}\n\n{md}"
+        )
+
+    @mcp.tool(
+        description=(
+            "Change a table that is already on a page, found by its number (1 = the first table on the "
+            "page, in reading order; `read_page` shows them). Pass `columns` and/or `rows` to replace "
+            "them, `append_rows` to add rows at the bottom, `set_cells` to change single cells, `align` "
+            "to change alignment, or `delete=true` to remove the table. The table is rewritten in the "
+            "canonical, column-aligned form."
+        )
+    )
+    async def update_table(
+        page_id: Annotated[str, Field(description="UUID of the page.")],
+        table_number: Annotated[int, Field(description="Which table on the page, counting from 1.", ge=1)] = 1,
+        columns: Annotated[list[str] | None, Field(description="New column names (replaces the header).")] = None,
+        rows: Annotated[list[list[str]] | None, Field(description="New body rows (replaces every row).")] = None,
+        append_rows: Annotated[list[list[str]] | None, Field(description="Rows to add at the bottom.")] = None,
+        set_cells: Annotated[
+            list[dict] | None,
+            Field(
+                description=(
+                    "Single-cell changes: objects {row, column, text}. `row` counts body rows from 1 "
+                    "(0 = the header row); `column` counts from 1 or is a column name."
+                )
+            ),
+        ] = None,
+        align: Annotated[list[str] | None, Field(description="Per-column alignment: left, center, right, none.")] = None,
+        delete: Annotated[bool, Field(description="Remove the table from the page.")] = False,
+    ) -> str:
+        def change(content: str):  # type: ignore[no-untyped-def]
+            found = tables_service.find_tables(content)
+            if not found:
+                raise ToolError("This page has no tables.")
+            if table_number > len(found):
+                raise ToolError(f"The page has {len(found)} table(s); there is no table {table_number}.")
+            f = found[table_number - 1]
+            if delete:
+                lines = content.split("\n")
+                after = lines[f.end :]
+                if after and after[0] == "" and (f.start == 0 or lines[f.start - 1] == ""):
+                    after = after[1:]
+                return "\n".join(lines[: f.start] + after), None
+            t = f.table
+            header = list(columns) if columns is not None else list(t.header)
+            body = [list(r) for r in rows] if rows is not None else [list(r) for r in t.rows]
+            body += [list(r) for r in (append_rows or [])]
+            new_align = list(align) if align is not None else (list(t.align) if columns is None else [])
+            new = _build_table(header, body, new_align)
+            for cell in set_cells or []:
+                if not isinstance(cell, dict) or "row" not in cell or "column" not in cell:
+                    raise ToolError("Each set_cells item needs row, column and text.")
+                r = int(cell["row"])
+                col = cell["column"]
+                if isinstance(col, str) and not col.isdigit():
+                    names = [h.lower() for h in new.header]
+                    if col.lower() not in names:
+                        raise ToolError(f"No column named {col!r}; columns are {new.header}.")
+                    c = names.index(col.lower())
+                else:
+                    c = int(col) - 1
+                if not 0 <= c < new.column_count:
+                    raise ToolError(f"Column {col} is out of range (1-{new.column_count}).")
+                if r == 0:
+                    new.header[c] = tables_service._clean(cell.get("text", ""))
+                elif 1 <= r <= len(new.rows):
+                    new.rows[r - 1][c] = tables_service._clean(cell.get("text", ""))
+                else:
+                    raise ToolError(f"Row {r} is out of range (0-{len(new.rows)}).")
+            return tables_service.replace_table(content, f, new), new
+
+        p, new = await _rewrite_content(page_id, change, "Failed to update the table.")
+        if new is None:
+            return f"Deleted table {table_number} from **{p.title or 'Untitled'}**.\n- id: `{p.id}`\n- rev: {p.rev}"
+        return (
+            f"Updated table {table_number} on **{p.title or 'Untitled'}** "
+            f"({new.column_count} columns, {len(new.rows)} rows).\n"
+            f"- id: `{p.id}`\n- rev: {p.rev}\n\n{new.serialize()}"
+        )
+
     @mcp.tool(
         description=(
             "Move a page to a new parent (or top level if new_parent_id is null) "
@@ -1203,6 +1394,126 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     f"[{idx}] **{src.title or 'Untitled'}** (page_id: `{src.page_id}`, section: {heading})"
                 )
         return "\n".join(out_lines)
+
+    @mcp.tool(
+        description=(
+            "Upload an image (PNG, JPEG, GIF, WebP, TIFF, BMP) or PDF, given as base64. Returns its file id "
+            "and the Markdown that shows it in a page (`![name](nsfile://<id>)` for an image, "
+            "`[📄 name](nsfile://<id>)` for a PDF). Pass `page_id` to append that Markdown to a page."
+        )
+    )
+    async def upload_file(
+        filename: Annotated[str, Field(description="File name with extension, e.g. 'receipt.jpg'.")],
+        content_base64: Annotated[str, Field(description="The file's bytes, base64-encoded.")],
+        page_id: Annotated[
+            str | None,
+            Field(description="Optional page UUID; the file's Markdown is appended to it."),
+        ] = None,
+    ) -> str:
+        user = _require_user()
+        data = _decode_base64(content_base64)
+        cfg = fastapi_app.state.settings
+        async with _session_factory()() as session:
+            async with session.begin():
+                try:
+                    row = await files_service.save_upload(
+                        session, settings=cfg, user_id=user.id, data=data, filename=filename
+                    )
+                except AppError as exc:
+                    raise ToolError(exc.message) from exc
+        md = files_service.markdown_for(row)
+        lines = [
+            f"Uploaded **{row.filename}** ({row.mime_type}, {row.size} bytes).",
+            f"- file_id: `{row.id}`",
+            f"- markdown: `{md}`",
+        ]
+        if page_id:
+            lines.append("")
+            lines.append(await append_to_page(page_id=page_id, content=md))
+        return "\n".join(lines)
+
+    @mcp.tool(
+        description=(
+            "Import the text of an image or PDF: reads a PDF's text layer and runs OCR on images and scanned "
+            "pages. Give either `file_id` (an uploaded file, e.g. from an `nsfile://<id>` link in a page) or "
+            "`content_base64`. Returns the text as Markdown paragraphs; pass `page_id` to append it to a page "
+            "instead of returning it all."
+        )
+    )
+    async def import_text(
+        file_id: Annotated[
+            str | None, Field(description="UUID of an uploaded file (the id in nsfile://<id>).")
+        ] = None,
+        content_base64: Annotated[
+            str | None, Field(description="An image or PDF, base64-encoded (instead of file_id).")
+        ] = None,
+        page_id: Annotated[
+            str | None,
+            Field(description="Optional page UUID; the imported text is appended to it."),
+        ] = None,
+        under_heading: Annotated[
+            str | None,
+            Field(description="With page_id: append at the end of this heading's section."),
+        ] = None,
+    ) -> str:
+        user = _require_user()
+        if (file_id is None or not file_id.strip()) == (content_base64 is None or not content_base64.strip()):
+            raise ToolError("Give exactly one of `file_id` or `content_base64`.")
+        cfg = fastapi_app.state.settings
+        try:
+            if content_base64:
+                data, mime = _decode_base64(content_base64), None
+            else:
+                fid = _parse_uuid(file_id.removeprefix("nsfile://"), "file_id")
+                async with _session_factory()() as session:
+                    row = await files_service.get_file(session, user_id=user.id, file_id=fid)
+                data, mime = await files_service.read_bytes(cfg, row), row.mime_type
+            result = await files_service.extract_text(cfg, data, mime)
+        except AppError as exc:
+            raise ToolError(exc.message) from exc
+
+        summary = (
+            f"Imported {len(result.text)} characters from {result.pages} page(s) "
+            f"(method: {result.method}, OCR pages: {result.ocr_pages})."
+        )
+        if not result.text.strip():
+            return summary + "\nNo text was found."
+        if page_id:
+            appended = await append_to_page(page_id=page_id, content=result.text, under_heading=under_heading)
+            return summary + "\n\n" + appended
+        return summary + "\n\n" + result.text
+
+    @mcp.tool(
+        description=(
+            "Get the user's note-taking taste: their own description of how they like notes written "
+            "(structure, formatting, tone, wording, thought process). Read it before writing or rewriting notes."
+        )
+    )
+    async def get_note_taste() -> str:
+        user = _require_user()
+        async with _session_factory()() as session:
+            taste, at = await taste_service.get_taste(session, user_id=user.id)
+        if not taste.strip():
+            return (
+                "The user has not written a note-taking taste yet (Settings → Note-taking taste in the apps). "
+                "Match the style of their existing notes instead."
+            )
+        return f"Note-taking taste (updated {_fmt_ts(at)}):\n\n{taste}"
+
+    @mcp.tool(
+        description=(
+            "Replace the user's note-taking taste (the style guide the AI follows). Only do this when the "
+            "user asks you to; read it with `get_note_taste` first and keep what they wrote unless told otherwise."
+        )
+    )
+    async def update_note_taste(
+        taste: Annotated[str, Field(description="The full new taste text (Markdown, max 20000 chars).", max_length=20000)],
+    ) -> str:
+        user = _require_user()
+        async with _session_factory()() as session:
+            async with session.begin():
+                text, _ = await taste_service.set_taste(session, user_id=user.id, taste=taste)
+        return f"Saved the note-taking taste ({len(text)} characters)."
 
     mcp_subapp = mcp.streamable_http_app()
     mcp_asgi = McpAuthASGIApp(fastapi_app=fastapi_app, mcp_app=mcp_subapp)

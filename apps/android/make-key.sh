@@ -23,7 +23,7 @@ export KS_PASS
 "$KEYTOOL" -genkeypair -v \
   -keystore keystore/release.jks -storetype PKCS12 \
   -alias notessync -keyalg RSA -keysize 4096 -validity 36500 \
-  -dname "CN=NotesSync AI" \
+  -dname "CN=Paperloft" \
   -storepass:env KS_PASS -keypass:env KS_PASS >/dev/null 2>&1
 
 umask 077

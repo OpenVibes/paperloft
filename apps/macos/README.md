@@ -1,16 +1,16 @@
-# NotesSync AI for macOS
+# Paperloft for macOS
 
 A native, Notion-style notes app: nested pages, a block editor, full offline use, sync with your own
 server, and AI that can answer questions about your notes and rewrite text. SwiftUI + AppKit, no
 third-party dependencies, built as a plain Swift package (no Xcode project).
 
 It speaks the wire format in [`docs/CONTRACT.md`](../../docs/CONTRACT.md) (REST + push/pull sync), so
-it works with the NotesSync server and alongside the Android app.
+it works with the Paperloft server and alongside the Android app.
 
 ## Install
 
-Open `dist/NotesSync-AI-0.1.0.dmg`, drag **NotesSync AI** to Applications. The app is ad-hoc signed, not
-notarized: the first time, right-click it and choose **Open** (or `xattr -dr com.apple.quarantine "/Applications/NotesSync AI.app"`).
+Open `dist/Paperloft-AI-0.1.0.dmg`, drag **Paperloft** to Applications. The app is ad-hoc signed, not
+notarized: the first time, right-click it and choose **Open** (or `xattr -dr com.apple.quarantine "/Applications/Paperloft.app"`).
 
 On first launch you get a login sheet: server URL (for example `http://my-server:8800`), username
 and password; **Log in** or **Create account**. The server is plain HTTP on a private network
@@ -81,7 +81,7 @@ Needs Xcode 27 (Swift 6.4) on Apple Silicon, macOS 14 or later to run.
 cd apps/macos
 swift build          # debug build
 swift test           # unit tests (no network)
-./build.sh           # -> dist/NotesSync AI.app and dist/NotesSync-AI-0.1.0.dmg
+./build.sh           # -> dist/Paperloft.app and dist/Paperloft-AI-0.1.0.dmg
 ```
 
 `build.sh` runs `swift build -c release`, assembles the `.app` by hand (Info.plist, bundle id
@@ -116,7 +116,7 @@ Sources/NotesSyncCore/    no UI: models, Markdown, store, API, sync
   PageTree.swift          sidebar tree, favorites, trash, breadcrumbs
   APIClient.swift         async/await REST client, one refresh on 401 token_expired
   SyncEngine.swift        CONTRACT §5.4 as an actor + SyncCoordinator (debounce, 60 s timer, NWPathMonitor)
-Sources/NotesSync/        the SwiftUI app
+Sources/Paperloft/        the SwiftUI app
   AppModel.swift          session, tree, navigation, page actions, search
   Editor/                 EditorModel, BlockNSTextView (one NSTextView per block), slash menu panel
   AI/                     Ask AI panel, transform sheet, Markdown renderer
@@ -126,7 +126,7 @@ Tests/NotesSyncCoreTests/
 
 ## Data
 
-Notes live in `~/Library/Application Support/NotesSync AI/notes.sqlite` (WAL). Access and refresh tokens
+Notes live in `~/Library/Application Support/Paperloft/notes.sqlite` (WAL). Access and refresh tokens
 are in the login Keychain (service `com.openvibes.notessync`). Logging out removes both.
 
 ## Notes on the Markdown model
@@ -142,9 +142,9 @@ are in the login Keychain (service `com.openvibes.notessync`). Logging out remov
 ## Development aids
 
 - `NOTESSYNC_SNAPSHOT=/tmp/shot.png [NOTESSYNC_SNAPSHOT_SCENE=page|tall|ai|switcher|trash|settings|settings-ai|login]
-  .build/debug/NotesSync` starts on a throw-away database of sample pages, saves a picture of the window and quits
+  .build/debug/Paperloft` starts on a throw-away database of sample pages, saves a picture of the window and quits
   (no screen-recording permission needed).
-- `NOTESSYNC_SELFTEST=1 .build/debug/NotesSync` drives the real editor (typing, Return, Backspace, shortcuts,
+- `NOTESSYNC_SELFTEST=1 .build/debug/Paperloft` drives the real editor (typing, Return, Backspace, shortcuts,
   slash menu, bold, undo, paste) in a real window and prints PASS/FAIL. `NOTESSYNC_SELFTEST=live
   NOTESSYNC_LIVE_URL=http://host:8800` does the same against a server: register, edit, autosync, remote edit,
   AI, log out.

@@ -163,6 +163,7 @@ object PageTreeHelper {
                     is InlineNode.Strike -> appendNodes(node.children)
                     is InlineNode.Code -> sb.append(node.code)
                     is InlineNode.Link -> sb.append(node.text.ifBlank { node.url })
+                    is InlineNode.Colored -> appendNodes(node.children)
                 }
             }
         }

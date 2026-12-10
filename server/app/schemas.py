@@ -361,3 +361,37 @@ class AiStatusResponse(BaseModel):
     embeddings: AiModelStatusOut
     llm: AiModelStatusOut
     index: AiIndexStatusOut
+
+
+class FileOut(BaseModel):
+    id: uuid.UUID
+    filename: str
+    mime_type: str
+    size: int
+    created_at: UTCTimestamp
+    url: str
+    markdown: str
+
+
+class FileUploadResponse(BaseModel):
+    file: FileOut
+
+
+class TextImportResponse(BaseModel):
+    text: str
+    method: Literal["text_layer", "ocr", "mixed"]
+    pages: int
+    ocr_pages: int
+    chars: int
+
+
+MAX_TASTE_CHARS = 20000
+
+
+class NoteTasteOut(BaseModel):
+    taste: str
+    updated_at: UTCTimestamp | None = None
+
+
+class NoteTasteIn(BaseModel):
+    taste: str = Field(..., max_length=MAX_TASTE_CHARS)

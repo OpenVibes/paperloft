@@ -1,17 +1,17 @@
 <div align="center">
 
-# NotesSync AI
+# Paperloft
 
 **Self-hosted, offline-first, contract-driven notes platform with three-way sync, hybrid pgvector search, local Ollama RAG, and a built-in MCP server.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-0969da.svg)](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)
-[![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20(Apple%20Silicon)%20%7C%20Android%2010%2B-lightgrey.svg)](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)
+[![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-0969da.svg)](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)
+[![Platforms](https://img.shields.io/badge/platforms-macOS%2014%2B%20(Apple%20Silicon)%20%7C%20Android%2010%2B-lightgrey.svg)](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)
 [![Stack](https://img.shields.io/badge/stack-FastAPI%20%C2%B7%20PostgreSQL%2017%20%2B%20pgvector%20%C2%B7%20Ollama%20%C2%B7%20MCP-2ea44f.svg)](#architecture)
 
 </div>
 
-NotesSync AI consists of four components built against a single wire specification ([`docs/CONTRACT.md`](docs/CONTRACT.md)): a **FastAPI + PostgreSQL 17 (`pgvector`)** backend, a native **macOS** client (`SwiftUI` + `AppKit` + `SQLite FTS5`), a native **Android** client (`Kotlin` + `Jetpack Compose` + `Room FTS4`), and an embedded **Model Context Protocol (MCP)** server mounted at `/mcp`. Every mutation—whether pushed from an offline device or invoked by an AI agent—passes through a single transactional page service (`apply_change`), producing monotonic revision history, automatic conflict resolution, and debounced background indexing.
+Paperloft consists of four components built against a single wire specification ([`docs/CONTRACT.md`](docs/CONTRACT.md)): a **FastAPI + PostgreSQL 17 (`pgvector`)** backend, a native **macOS** client (`SwiftUI` + `AppKit` + `SQLite FTS5`), a native **Android** client (`Kotlin` + `Jetpack Compose` + `Room FTS4`), and an embedded **Model Context Protocol (MCP)** server mounted at `/mcp`. Every mutation—whether pushed from an offline device or invoked by an AI agent—passes through a single transactional page service (`apply_change`), producing monotonic revision history, automatic conflict resolution, and debounced background indexing.
 
 **Contents:** [Architecture](#architecture) · [Sync & Conflict Resolution](#sync--conflict-resolution) · [Data Model](#data-model) · [Markdown Subset](#markdown-subset) · [Search & AI Pipeline](#search--ai-pipeline) · [REST API & `curl`](#rest-api-summary) · [MCP Server](#mcp-server-mcp) · [Quickstart](#quickstart) · [Repository Layout](#repository-layout) · [Running Tests](#running-the-test-suites)
 
@@ -194,7 +194,7 @@ sequenceDiagram
 | Layer | Engine | Schema & Indexes |
 |---|---|---|
 | **Server** | PostgreSQL 17 (`pgvector`, `pg_trgm`, `unaccent`) | 8 tables: `users`, `refresh_tokens` (rotation via `family_id` & `replaced_by_id`), `api_tokens` (SHA-256 hashed `nsk_` tokens), `login_rate_limits`, `pages` (`ix_pages_user_seq`, `ix_pages_user_parent`, GIN `ix_pages_title_trgm`), `page_revisions` (unique `(page_id, rev)`, stores `device_id` + `source`), `page_chunks` (`tsv` GIN + `Vector(1024)` HNSW cosine), `index_queue`. |
-| **macOS** | SQLite 3 (WAL mode) | `~/Library/Application Support/NotesSync AI/notes.sqlite`: `pages` table (wire + sync state columns), `pages_fts` FTS5 virtual table (`tokenize='unicode61 remove_diacritics 2'`) maintained by `AFTER INSERT/DELETE/UPDATE` triggers, `kv` table. Tokens stored in Login Keychain (`com.openvibes.notessync`). |
+| **macOS** | SQLite 3 (WAL mode) | `~/Library/Application Support/Paperloft/notes.sqlite`: `pages` table (wire + sync state columns), `pages_fts` FTS5 virtual table (`tokenize='unicode61 remove_diacritics 2'`) maintained by `AFTER INSERT/DELETE/UPDATE` triggers, `kv` table. Tokens stored in Login Keychain (`com.openvibes.notessync`). |
 | **Android** | Room (`notessync.db`) | `PageEntity` (`pages`) + `PageFtsEntity` (`@Fts4(contentEntity = PageEntity::class)` `pages_fts`). Session state & `cursor`/`device_id` stored in DataStore Preferences; tokens encrypted with AES-256-GCM via `AndroidKeystoreEncryptor`. |
 
 ---
@@ -215,7 +215,7 @@ All three parsers and serializers (Python server chunker, Swift `NotesSyncCore`,
 | Fenced code | ```` ```lang ```` … ```` ``` ```` (or `~~~`) | Inner content is never parsed; preserved verbatim. |
 | Divider | `---` | Standalone horizontal rule block. |
 | Image | `![alt](url)` | Standalone block; rendered from URL in v0.1.0 (no binary uploads). |
-| Table | GFM pipe table | Preserved and edited as raw Markdown text in v0.1.0. |
+| Table | GFM pipe table | Shown as an editable grid; edited tables are rewritten in canonical form (since 0.2.0). |
 
 - **Inline spans:** `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://…)`, and internal page links `[Title](page://<page-id>)`.
 - **Canonical serialization:** Blocks are separated by one blank line (`\n\n`), except adjacent list items in the same run (`\n`). A blank line between list items splits the run and is preserved via `blank_line_before` on clients. Non-empty content always ends with a single `\n`; empty pages serialize to `""`.
@@ -435,12 +435,12 @@ docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB
 
 ### 2. Install or Build Native Clients
 
-Prebuilt binaries (`NotesSync-AI-0.1.0.dmg` for macOS 14+ Apple Silicon, `NotesSync-AI-0.1.0.apk` for Android 10+) are published on [GitHub Releases (`v0.1.0`)](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0). Note that the macOS DMG is ad-hoc signed and not notarized (right-click → **Open** on first launch).
+Prebuilt binaries (`Paperloft-AI-0.1.0.dmg` for macOS 14+ Apple Silicon, `Paperloft-AI-0.1.0.apk` for Android 10+) are published on [GitHub Releases (`v0.1.0`)](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0). Note that the macOS DMG is ad-hoc signed and not notarized (right-click → **Open** on first launch).
 
 | Platform | Requirements | Build Commands (from repo root) | Output |
 |---|---|---|---|
-| **macOS** | macOS 14+, Apple Silicon, Swift 6 toolchain (Xcode) | `apps/macos/build.sh` | `apps/macos/dist/NotesSync AI.app` & `NotesSync-AI-0.1.0.dmg` |
-| **Android** | JDK 21, Android SDK (platform `35`, build-tools `36.0.0`) | `apps/android/build.sh debug` or `apps/android/build.sh release` | `apps/android/app/build/outputs/apk/debug/app-debug.apk` or `apps/android/dist/NotesSync-AI-0.1.0.apk` |
+| **macOS** | macOS 14+, Apple Silicon, Swift 6 toolchain (Xcode) | `apps/macos/build.sh` | `apps/macos/dist/Paperloft.app` & `Paperloft-AI-0.1.0.dmg` |
+| **Android** | JDK 21, Android SDK (platform `35`, build-tools `36.0.0`) | `apps/android/build.sh debug` or `apps/android/build.sh release` | `apps/android/app/build/outputs/apk/debug/app-debug.apk` or `apps/android/dist/Paperloft-AI-0.1.0.apk` |
 
 For signed Android release builds, run `apps/android/make-key.sh` once to generate `apps/android/keystore/release.jks` and `keystore.properties` (excluded from Git).
 
@@ -472,7 +472,7 @@ For signed Android release builds, run `apps/android/make-key.sh` once to genera
     │   ├── Package.swift                # Zero-dependency Swift 6 package linking sqlite3
     │   ├── build.sh                     # Release binary + app bundle + ad-hoc codesign + DMG creation
     │   ├── Sources/NotesSyncCore/       # Markdown, InlineMarkdown, BlockOps, LocalStore (FTS5), PageTree, APIClient, SyncEngine
-    │   ├── Sources/NotesSync/           # SwiftUI views, BlockNSTextView editor, Ask AI panel, ClaudeCodeConnector
+    │   ├── Sources/Paperloft/           # SwiftUI views, BlockNSTextView editor, Ask AI panel, ClaudeCodeConnector
     │   └── Tests/NotesSyncCoreTests/    # Unit tests + optional LiveServerTests
     └── android/
         ├── build.sh & make-key.sh       # Gradle wrapper/SDK runner (`test|debug|release`) + release keystore generator
@@ -490,7 +490,7 @@ For signed Android release builds, run `apps/android/make-key.sh` once to genera
 | **macOS** | `cd apps/macos` → `swift test` | Runs ~120 network-free tests across `NotesSyncCoreTests` (byte-for-byte Markdown fixtures + fuzzing, block operations, SQLite + FTS5, stubbed `URLProtocol` API client, fake-server sync engine & coordinator). Optional live test: `NOTESSYNC_LIVE_URL=http://my-server:8800 swift test --filter LiveServerTests`. |
 | **Android** | `apps/android/build.sh test` | Runs `:markdown:test` (round-trip fixtures copied from `docs/fixtures/markdown/`, inline parsing, block editor ops) and `:app:testDebugUnitTest` (OkHttp `MockWebServer` API tests, `SyncEngineTest`, `PageTreeHelperTest`, `EditorStateMachineTest`). |
 
-Additional macOS dev harnesses (`apps/macos/README.md`): `NOTESSYNC_SNAPSHOT=/tmp/shot.png .build/debug/NotesSync` renders deterministic UI scenes offscreen; `NOTESSYNC_SELFTEST=1 .build/debug/NotesSync` exercises real AppKit editor interactions end-to-end.
+Additional macOS dev harnesses (`apps/macos/README.md`): `NOTESSYNC_SNAPSHOT=/tmp/shot.png .build/debug/Paperloft` renders deterministic UI scenes offscreen; `NOTESSYNC_SELFTEST=1 .build/debug/Paperloft` exercises real AppKit editor interactions end-to-end.
 
 ---
 

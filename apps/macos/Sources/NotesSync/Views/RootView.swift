@@ -16,7 +16,7 @@ struct RootView: View {
                         .inspectorColumnWidth(min: 290, ideal: 350, max: 500)
                 }
         }
-        .navigationTitle(app.currentPage?.page.displayTitle ?? (app.destination == .trash ? "Trash" : "NotesSync AI"))
+        .navigationTitle(app.currentPage?.page.displayTitle ?? (app.destination == .trash ? "Trash" : "Paperloft"))
         .toolbar { toolbar }
         .background(WindowConfigurator())
         .overlay {
@@ -29,7 +29,17 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let t = app.toast {
+            if let job = app.fileJob {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(job).font(.callout.weight(.medium))
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
+                .shadow(radius: 8, y: 2)
+                .padding(.bottom, 24)
+            } else if let t = app.toast {
                 Text(t)
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 14).padding(.vertical, 8)
@@ -143,7 +153,7 @@ private struct Breadcrumb: View {
                         .foregroundStyle(Color.orange)
                 }
             } else {
-                Text("NotesSync AI").font(.system(size: 13, weight: .medium))
+                Text("Paperloft").font(.system(size: 13, weight: .medium))
             }
         }
         .font(.system(size: 13))

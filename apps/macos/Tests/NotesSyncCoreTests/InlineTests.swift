@@ -12,6 +12,7 @@ final class InlineTests: XCTestCase {
             case .strike: k = "s"
             case .code: k = "c"
             case .link(let u): k = "a(\(u))"
+            case let .colored(t, b): k = "col(\(t?.rawValue ?? "-"),\(b?.rawValue ?? "-"))"
             }
             return "\(k):\(ns.substring(with: s.content))"
         }

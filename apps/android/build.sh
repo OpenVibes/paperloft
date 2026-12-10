@@ -39,7 +39,7 @@ case "$cmd" in
   release)
     "$GRADLE_CMD" :app:assembleRelease
     mkdir -p dist
-    OUT_APK="dist/NotesSync-AI-${VERSION_NAME}.apk"
+    OUT_APK="dist/Paperloft-${VERSION_NAME}.apk"
     if [[ -f "app/build/outputs/apk/release/app-release.apk" ]]; then
       cp "app/build/outputs/apk/release/app-release.apk" "$OUT_APK"
     elif [[ -f "app/build/outputs/apk/release/app-release-unsigned.apk" ]]; then

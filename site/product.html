@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Product: NotesSync AI</title>
-<meta name="description" content="What NotesSync AI does: block editor, offline sync with line-by-line merging, hybrid search, Ask AI with citations, and 14 MCP tools for Claude.">
+<title>Product: Paperloft</title>
+<meta name="description" content="What Paperloft does: block editor, offline sync with line-by-line merging, hybrid search, Ask AI with citations, tables, and 20 MCP tools for Claude.">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,12 +14,12 @@
 <body>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="26" height="26">NotesSync AI</a>
+    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="26" height="26">Paperloft</a>
     <nav aria-label="Main">
       <a href="./">Home</a>
       <a href="product.html" aria-current="page">Product</a>
       <a href="readmes.html">README variants</a>
-      <a class="gh" href="https://github.com/OpenVibes/notessync-ai">GitHub</a>
+      <a class="gh" href="https://github.com/OpenVibes/paperloft">GitHub</a>
     </nav>
   </div>
 </header>
@@ -27,7 +27,7 @@
 <main>
   <div class="page-head">
     <div class="wrap">
-      <h1>Everything in version 0.1.0.</h1>
+      <h1>Everything in version 0.2.0.</h1>
       <p>A notes app, a sync server and an MCP server that share one spec. Here's what each part does and what it runs on.</p>
       <nav class="subnav" aria-label="On this page">
         <a href="#editor">Editor</a>
@@ -82,7 +82,7 @@
 
   <section class="band" id="mcp">
     <div class="wrap">
-      <h2>14 tools for Claude.</h2>
+      <h2>20 tools for Claude.</h2>
       <p class="intro">The MCP server is built into the API at <code>/mcp</code> and uses a personal <code>nsk_</code> token you create and revoke in the app. Any MCP client works; Claude Code and Claude Desktop are documented.</p>
       <div class="tools">
         <div><code>list_pages</code><span>Child pages of a page, or the top-level pages.</span></div>
@@ -99,6 +99,12 @@
         <div><code>list_recent</code><span>The most recently updated pages.</span></div>
         <div><code>find_related</code><span>Pages related in meaning to a given page.</span></div>
         <div><code>ask_notes</code><span>A question answered only from your notes, with citations.</span></div>
+        <div><code>create_table</code><span>Add a table, shown as an editable grid in the apps.</span></div>
+        <div><code>update_table</code><span>Change a table: rows, single cells, alignment, or delete it.</span></div>
+        <div><code>upload_file</code><span>Upload an image or PDF and link it from a page.</span></div>
+        <div><code>import_text</code><span>Read the text inside an uploaded image or PDF (text layer or OCR).</span></div>
+        <div><code>get_note_taste</code><span>How you like your notes written; read before writing.</span></div>
+        <div><code>update_note_taste</code><span>Change that note-taking taste.</span></div>
       </div>
     </div>
   </section>
@@ -106,11 +112,12 @@
   <section class="band" id="screens">
     <div class="wrap">
       <h2>The Mac app.</h2>
-      <p class="intro">Screenshots from version 0.1.0 on macOS.</p>
+      <p class="intro">Screenshots from version 0.2.0 on macOS, with made-up demo notes.</p>
       <div class="gallery">
         <figure><img class="shot" src="images/mac-page.png" alt="A page open in the Mac app, with the page tree in the sidebar" loading="lazy"><figcaption>A page with the sidebar page tree.</figcaption></figure>
         <figure><img class="shot" src="images/mac-ai.png" alt="The Ask AI panel answering a question with sources" loading="lazy"><figcaption>Ask AI, answering with numbered sources.</figcaption></figure>
         <figure><img class="shot" src="images/mac-switcher.png" alt="The Cmd+K page switcher with search results" loading="lazy"><figcaption>Cmd+K to search and jump to any page.</figcaption></figure>
+        <figure><img class="shot" src="images/mac-table.png" alt="A page with a table of books in the Mac app, and Ask AI answering with a table" loading="lazy"><figcaption>Tables you edit cell by cell.</figcaption></figure>
         <figure><img class="shot" src="images/mac-trash.png" alt="The Trash view listing deleted pages with restore buttons" loading="lazy"><figcaption>Trash, where deleted pages can be restored.</figcaption></figure>
       </div>
     </div>
@@ -119,7 +126,7 @@
   <section class="band" id="specs">
     <div class="wrap">
       <h2>What it runs on.</h2>
-      <p class="intro">All three parts follow one spec, <a href="https://github.com/OpenVibes/notessync-ai/blob/main/docs/CONTRACT.md">docs/CONTRACT.md</a>.</p>
+      <p class="intro">All three parts follow one spec, <a href="https://github.com/OpenVibes/paperloft/blob/main/docs/CONTRACT.md">docs/CONTRACT.md</a>.</p>
       <table class="spec">
         <tr><th scope="row">Server</th><td>FastAPI and PostgreSQL 17 with pgvector, in Docker Compose. API on port 8800; the database listens on localhost only.</td></tr>
         <tr><th scope="row">AI models</th><td>Ollama on the same machine: <code>bge-m3</code> for embeddings, <code>qwen2.5:7b</code> for answers and actions.</td></tr>
@@ -140,11 +147,11 @@ Claude Code / Desktop ──── MCP (Streamable HTTP /mcp)</pre>
 
 <footer>
   <div class="wrap">
-    <span>NotesSync AI, MIT license.</span>
+    <span>Paperloft, MIT license.</span>
     <a href="./">Home</a>
     <a href="readmes.html">README variants</a>
-    <a href="https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0">Download</a>
-    <a href="https://github.com/OpenVibes/notessync-ai">GitHub</a>
+    <a href="https://github.com/OpenVibes/paperloft/releases/latest">Download</a>
+    <a href="https://github.com/OpenVibes/paperloft">GitHub</a>
   </div>
 </footer>
 </body>

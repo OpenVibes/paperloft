@@ -1,10 +1,10 @@
-# NotesSync AI: shared contract
+# Paperloft: shared contract
 
 This file is the single source of truth that the server, the macOS app, the Android app and the MCP
 server are built against. If code and this file disagree, the code is wrong. Change this file first,
 then every component.
 
-NotesSync AI is a Notion-style note app: nested pages, a block editor, offline-first clients, a sync
+Paperloft is a Notion-style note app: nested pages, a block editor, offline-first clients, a sync
 server, and AI that can search, read and edit every note (through the apps and through MCP).
 
 ```
@@ -32,7 +32,7 @@ AI agents      MCP over Streamable HTTP      ┘                            + Ol
   Codes used: `invalid_request` (400/422), `invalid_credentials` (401), `token_expired` (401),
   `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409),
   `registration_closed` (403), `payload_too_large` (413), `rate_limited` (429),
-  `ai_unavailable` (503), `internal` (500).
+  `ai_unavailable` (503), `ocr_unavailable` (503), `internal` (500).
 - Auth header: `Authorization: Bearer <token>`. A token is either a short-lived access JWT
   (from login) or a personal API token (`nsk_...`, for AI agents and scripts). Every endpoint
   except `/api/v1/health`, `/api/v1/auth/register`, `/api/v1/auth/login` and `/api/v1/auth/refresh`
@@ -117,11 +117,25 @@ round-trips unchanged.
 | Callout | `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]` then `> text` lines | GitHub alert syntax; apps show an icon and tinted box |
 | Code | fenced with ```` ``` ```` and optional language | content is never parsed |
 | Divider | `---` | |
-| Image | `![alt](url)` on its own line | display only in v1 (no uploads) |
-| Table | GFM pipe table | display/edit as raw text in v1 |
+| Image | `![alt](url)` on its own line | `url` is `https://…` or an uploaded file `nsfile://<file-id>` (§6.6) |
+| Table | GFM pipe table | shown as an editable grid; a table nobody edits round-trips byte for byte, an edited one is rewritten in the canonical form below |
+
+Canonical table form (what the apps' grid and the MCP table tools write): `| a | b |` rows with one space
+inside each pipe, every column padded with spaces to its widest cell (width counted in Unicode code
+points, minimum 3), a delimiter row of dashes (`:---`, `:---:`, `---:` for left, center, right), a `|`
+inside a cell written as `\|`, no line breaks in cells. Rows shorter than the header are padded with empty
+cells; a row longer than the header widens it with empty header cells. Text whose second line is not a
+delimiter row is not a table and stays raw text.
 
 Inline: `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://…)`, and page links
 `[Title](page://<page-id>)` (clicking opens that page).
+
+- Uploaded PDFs are links: `[📄 report.pdf](nsfile://<file-id>)`; clicking downloads the file and opens it.
+- Highlighter: `==text==` (yellow background).
+- Colors are pandoc bracketed spans: `[text]{.red}` for the text color, `[text]{.bg-yellow}` for the
+  background, `[text]{.red .bg-yellow}` for both. Colors: `gray`, `brown`, `orange`, `yellow`,
+  `green`, `blue`, `purple`, `pink`, `red`. Other inline Markdown may sit inside the brackets.
+  Unknown classes leave the span as plain text, so it round-trips unchanged.
 
 Canonical serialization (what serializers emit): blocks separated by one blank line, except list
 items (bulleted, numbered and to-do, at any depth) that follow another list item, which are separated
@@ -167,6 +181,13 @@ the client refreshes once and retries.
 Request `{ "refresh_token": "…" }` → `204`.
 
 ### `GET /api/v1/me` → `{ "user": {…} }`
+
+### Note-taking taste
+A free-form text (at most 20000 characters) in which the user describes how they take notes: structure,
+formatting, tone, how they think. The in-app AI adds it to its prompt, and MCP clients read it with
+`get_note_taste` before writing.
+- `GET /api/v1/me/taste` → `{ "taste": "…", "updated_at": "…" | null }`
+- `PUT /api/v1/me/taste` `{ "taste": "…" }` → the same body. Empty text clears it.
 
 ### Personal API tokens (for AI agents / MCP)
 - `POST /api/v1/tokens` `{ "name": "Claude on Mac" }` → `201 { "id", "name", "token": "nsk_…", "created_at" }`
@@ -309,6 +330,21 @@ so every write creates a revision, bumps `seq` and syncs to every device).
 ### 6.5 Health
 `GET /api/v1/health` (no auth) → `{ "status": "ok", "version": "0.1.0", "db": true, "ollama": true }`
 
+### 6.6 Files and text import
+Images (PNG, JPEG, GIF, WebP, TIFF, BMP) and PDFs, at most 25 MB. The type is detected from the bytes,
+not from the name. Files belong to their user, never change once uploaded, and are stored outside
+page content; pages refer to them with `nsfile://<file-id>` (§3).
+- `POST /api/v1/files` (multipart, field `file`) → `201 { "file": { "id", "filename", "mime_type",
+  "size", "created_at", "url": "nsfile://…", "markdown": "![name](nsfile://…)" } }`. The client inserts
+  `markdown` into the page. Clients may convert HEIC and other images to JPEG first.
+- `GET /api/v1/files/{id}` → the bytes, with `Cache-Control: private, max-age=31536000, immutable`.
+- `POST /api/v1/import/text` (multipart: `file`, or form field `file_id` of an uploaded file) →
+  `{ "text", "method": "text_layer"|"ocr"|"mixed", "pages", "ocr_pages", "chars" }`. Nothing is stored:
+  `text` is note Markdown (paragraphs, `- ` bullets) that the client inserts where it wants. A PDF page
+  with a text layer is read directly; scanned pages and images go through Tesseract OCR
+  (`OCR_LANGUAGES`, default `eng`). PDFs over `OCR_MAX_PDF_PAGES` (100) → `413 payload_too_large`;
+  OCR missing or failing → `503 ocr_unavailable`.
+
 ---
 
 ## 7. MCP server
@@ -333,9 +369,15 @@ all devices. Tools (all IDs are page UUIDs; outputs are concise text/Markdown so
 | `list_recent` | `limit?` (10) | recently edited pages |
 | `find_related` | `page_id`, `limit?` (5) | semantically related pages |
 | `ask_notes` | `question`, `page_id?` | server-side RAG answer with sources (optional helper; the calling AI can also search and read itself) |
+| `upload_file` | `filename`, `content_base64`, `page_id?` | stores an image or PDF (§6.6); returns the Markdown to insert, and appends it to `page_id` if given |
+| `import_text` | `file_id?` or `content_base64?`, `page_id?`, `under_heading?` | extracts the text of an image or PDF; returns it, or appends it to the page (under a heading) |
+| `get_note_taste` | | the user's note-taking taste (§4) |
+| `update_note_taste` | `taste` | replaces it (only when the user asks) |
 
-MCP server instructions (sent on initialize) explain the Markdown subset (§3), that `search_notes`
-then `read_page` is the normal way to find things, and that `edit_page` is preferred for small edits.
+MCP server instructions (sent on initialize) explain the Markdown subset (§3, colors and `nsfile://`
+links included), that `search_notes` then `read_page` is the normal way to find things, that
+`edit_page` is preferred for small edits, and that `get_note_taste` should be read once before writing
+so new content matches how the user takes notes.
 
 ---
 

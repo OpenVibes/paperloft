@@ -1,5 +1,12 @@
 package com.openvibes.notessync.ui.screens.editor
 
+import android.content.ContentResolver
+import android.net.Uri
+import com.openvibes.notessync.data.files.PreparedFile
+import com.openvibes.notessync.markdown.FormatEdit
+import com.openvibes.notessync.markdown.InlineFormatting
+import com.openvibes.notessync.markdown.NoteColor
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -50,6 +57,10 @@ data class EditorUiState(
     val allActivePages: List<PageEntity> = emptyList(),
     val isConflictCopy: Boolean = false,
     val relatedState: RelatedPagesState = RelatedPagesState.Idle,
+    /** "Uploading photo.jpg…" while an upload or text import runs. */
+    val fileJob: String? = null,
+    /** One-off message (errors, "Imported 120 characters") shown in a snackbar. */
+    val fileMessage: String? = null,
 ) {
     fun toDocumentState(): EditorDocumentState = EditorDocumentState(
         blocks = blocks,
@@ -437,6 +448,108 @@ class EditorViewModel(
         persistChanges(state.title, updatedBlocks)
     }
 
+    // ---- Colors and the highlighter
+
+    private fun applyFormatEdit(edit: (String, Int, Int) -> FormatEdit) {
+        val state = _uiState.value
+        val fid = state.focusedBlockId ?: return
+        val block = state.blocks.find { it.id == fid } ?: return
+        val text = block.editableText() ?: return
+        val sel = state.selections[fid] ?: TextRange(text.length)
+        val e = edit(text, sel.min.coerceIn(0, text.length), sel.max.coerceIn(0, text.length))
+        if (e.text == text) return
+        val updatedBlocks = BlockEditorOperations.updateBlockText(state.blocks, fid, e.text)
+        _uiState.update {
+            it.copy(
+                blocks = updatedBlocks,
+                selections = it.selections + (fid to TextRange(e.selStart, e.selEnd)),
+                compositions = it.compositions + (fid to null),
+            )
+        }
+        persistChanges(state.title, updatedBlocks)
+    }
+
+    fun setColorOnFocused(color: NoteColor?, background: Boolean) =
+        applyFormatEdit { t, a, b -> InlineFormatting.setColor(t, a, b, color, background) }
+
+    fun toggleHighlightOnFocused() = applyFormatEdit { t, a, b -> InlineFormatting.toggleHighlight(t, a, b) }
+
+    // ---- Uploads and text import (CONTRACT §6.6)
+
+    /** The block a picked file goes after; captured before the picker opens and steals focus. */
+    private var fileAnchor: String? = null
+
+    fun rememberFileAnchor() {
+        val state = _uiState.value
+        fileAnchor = state.focusedBlockId ?: state.blocks.lastOrNull { it.editableText()?.isNotEmpty() != false }?.id
+    }
+
+    fun consumeFileMessage() = _uiState.update { it.copy(fileMessage = null) }
+
+    private fun insertMarkdownAtAnchor(markdown: String) {
+        val parsed = MarkdownParser.parse(markdown).ifEmpty { listOf(MarkdownBlock.Paragraph(text = markdown.trim())) }
+        val state = _uiState.value
+        val anchor = fileAnchor?.takeIf { id -> state.blocks.any { it.id == id } } ?: state.blocks.lastOrNull()?.id
+        var res = BlockEditorOperations.insertBlocksAfter(state.blocks, anchor, parsed)
+        // An empty paragraph (e.g. the one the slash command was typed in) is replaced, not kept.
+        val anchorBlock = state.blocks.find { it.id == anchor }
+        if (anchorBlock is MarkdownBlock.Paragraph && anchorBlock.text.isBlank()) {
+            res = res.copy(blocks = res.blocks.filterNot { it.id == anchor })
+        }
+        applyEditorResult(res)
+    }
+
+    private fun describe(e: Throwable, verb: String): String = when (e) {
+        is ApiException.NetworkError -> "Could not $verb: your server is not reachable."
+        is ApiException.HttpError -> "Could not $verb: ${e.message}"
+        is ApiException.Unauthorized -> "Could not $verb: sign in again."
+        else -> "Could not $verb: ${e.message ?: "unknown error"}"
+    }
+
+    fun uploadFiles(resolver: ContentResolver, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val lines = mutableListOf<String>()
+            uris.forEachIndexed { n, uri ->
+                _uiState.update { it.copy(fileJob = if (uris.size > 1) "Uploading ${n + 1} of ${uris.size}…" else "Uploading…") }
+                try {
+                    val f = PreparedFile.load(resolver, uri)
+                    val up = container.apiClient.uploadFile(f.bytes, f.filename, f.mimeType)
+                    container.fileCache.store(up.id, f.bytes)
+                    lines += up.markdown
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _uiState.update { it.copy(fileMessage = describe(e, "upload the file")) }
+                }
+            }
+            _uiState.update { it.copy(fileJob = null) }
+            if (lines.isNotEmpty()) insertMarkdownAtAnchor(lines.joinToString("\n\n"))
+        }
+    }
+
+    fun importText(resolver: ContentResolver, uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(fileJob = "Reading text…") }
+            try {
+                val f = PreparedFile.load(resolver, uri)
+                val r = container.apiClient.importText(f.bytes, f.filename, f.mimeType)
+                if (r.text.isBlank()) {
+                    _uiState.update { it.copy(fileJob = null, fileMessage = "No text found in ${f.filename}.") }
+                    return@launch
+                }
+                _uiState.update { it.copy(fileJob = null) }
+                insertMarkdownAtAnchor(r.text)
+                val pages = if (r.pages > 1) " from ${r.pages} pages" else ""
+                _uiState.update { it.copy(fileMessage = "Imported ${r.chars} characters$pages.") }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(fileJob = null, fileMessage = describe(e, "import the text")) }
+            }
+        }
+    }
+
     fun triggerSlashOnFocused() {
         val state = _uiState.value
         val fid = state.focusedBlockId ?: state.blocks.lastOrNull()?.id ?: return
@@ -501,6 +614,16 @@ class EditorViewModel(
                 block
             }
         }
+        _uiState.update { it.copy(blocks = updated) }
+        persistChanges(_uiState.value.title, updated)
+    }
+
+    /** A table edited in the grid: [markdown] is the table's canonical Markdown. */
+    fun updateTableBlock(blockId: String, markdown: String) {
+        val updated = _uiState.value.blocks.map { block ->
+            if (block is MarkdownBlock.Table && block.id == blockId) block.copy(rawMarkdown = markdown) else block
+        }
+        if (updated == _uiState.value.blocks) return
         _uiState.update { it.copy(blocks = updated) }
         persistChanges(_uiState.value.title, updated)
     }

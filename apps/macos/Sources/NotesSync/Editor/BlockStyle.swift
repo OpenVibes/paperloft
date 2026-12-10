@@ -109,6 +109,9 @@ enum BlockStyle {
                 .backgroundColor: Theme.inlineCodeBackground,
                 .foregroundColor: Theme.inlineCodeText,
             ], range: content)
+        case let .colored(text, background):
+            if let text { storage.addAttribute(.foregroundColor, value: Theme.noteText(text), range: content) }
+            if let background { storage.addAttribute(.backgroundColor, value: Theme.noteBackground(background), range: content) }
         case .link(let url):
             storage.addAttributes([
                 .foregroundColor: Theme.accentNS,

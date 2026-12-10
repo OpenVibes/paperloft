@@ -423,6 +423,43 @@ public enum TransformAction: String, Sendable, CaseIterable, Identifiable {
     public var needsInstruction: Bool { self == .translate || self == .custom }
 }
 
+/// An uploaded image or PDF (CONTRACT §6.6). Pages refer to it as `nsfile://<id>`.
+public struct UploadedFile: Codable, Sendable, Equatable {
+    public var id: String
+    public var filename: String
+    public var mimeType: String
+    public var size: Int
+    public var url: String
+    public var markdown: String
+}
+
+/// Text pulled out of an image or PDF (CONTRACT §6.6).
+public struct TextImport: Codable, Sendable, Equatable {
+    public var text: String
+    public var method: String
+    public var pages: Int
+    public var ocrPages: Int
+    public var chars: Int
+}
+
+/// The user's note-taking taste (CONTRACT §4): how they like notes written; the AI follows it.
+public struct NoteTaste: Codable, Sendable, Equatable {
+    public var taste: String
+    public var updatedAt: String?
+}
+
+/// `nsfile://<id>` links to uploaded files.
+public enum FileLink {
+    public static let scheme = "nsfile://"
+
+    public static func fileID(fromURL url: String) -> String? {
+        let t = url.trimmingCharacters(in: .whitespaces)
+        guard t.lowercased().hasPrefix(scheme) else { return nil }
+        let id = String(t.dropFirst(scheme.count)).lowercased()
+        return UUID(uuidString: id) != nil ? id : nil
+    }
+}
+
 public struct AIStatus: Codable, Sendable {
     public struct Model: Codable, Sendable {
         public var model: String?

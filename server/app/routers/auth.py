@@ -16,12 +16,15 @@ from app.schemas import (
     LoginRequest,
     LogoutRequest,
     MeResponse,
+    NoteTasteIn,
+    NoteTasteOut,
     RefreshRequest,
     RegisterRequest,
     TokenListResponse,
     UserOut,
 )
 from app.services import auth as auth_service
+from app.services import taste as taste_service
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
 
@@ -86,6 +89,22 @@ async def logout(
 @router.get("/me", response_model=MeResponse)
 async def get_me(current_user: User = Depends(get_current_user)) -> MeResponse:
     return MeResponse(user=UserOut.model_validate(current_user))
+
+
+@router.get("/me/taste", response_model=NoteTasteOut)
+async def get_note_taste(current_user: User = Depends(get_current_user)) -> NoteTasteOut:
+    return NoteTasteOut(taste=current_user.note_taste or "", updated_at=current_user.note_taste_updated_at)
+
+
+@router.put("/me/taste", response_model=NoteTasteOut)
+async def put_note_taste(
+    body: NoteTasteIn,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> NoteTasteOut:
+    taste, at = await taste_service.set_taste(session, user_id=current_user.id, taste=body.taste)
+    await session.commit()
+    return NoteTasteOut(taste=taste, updated_at=at)
 
 
 @router.post("/tokens", response_model=CreateTokenResponse, status_code=201)

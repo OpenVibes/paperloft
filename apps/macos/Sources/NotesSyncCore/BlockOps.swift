@@ -278,7 +278,15 @@ public enum BlockOps {
             b.indent = 0
         case .table:
             b.kind = .table
-            b.text = newText ?? (b.text.isEmpty ? "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |" : b.text)
+            if let newText {
+                b.text = newText
+            } else if MarkdownTable.parse(b.text) == nil {
+                // "/table" typed after some words: they become the first header cell.
+                var t = MarkdownTable.blank()
+                let words = b.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !words.isEmpty { t.setCell(-1, 0, words) }
+                b.text = t.serialize()
+            }
             b.indent = 0
         default:
             b.kind = kind
@@ -333,13 +341,13 @@ public enum BlockOps {
     /// Index of the nearest block at or after/before `index` that can hold the caret.
     public static func nextTextBlock(_ blocks: [Block], after index: Int) -> Int? {
         var j = index + 1
-        while j < blocks.count { if blocks[j].kind.hasText { return j }; j += 1 }
+        while j < blocks.count { if blocks[j].takesCaret { return j }; j += 1 }
         return nil
     }
 
     public static func previousTextBlock(_ blocks: [Block], before index: Int) -> Int? {
         var j = index - 1
-        while j >= 0 { if blocks[j].kind.hasText { return j }; j -= 1 }
+        while j >= 0 { if blocks[j].takesCaret { return j }; j -= 1 }
         return nil
     }
 
@@ -371,6 +379,8 @@ public struct SlashItem: Identifiable, Equatable, Sendable {
         case askAI
         case ai(TransformAction)
         case linkToPage
+        case uploadFile
+        case importText
     }
 
     public var id: String
@@ -404,7 +414,9 @@ public enum SlashMenu {
             item("code", "Code", "A fenced code block", "chevron.left.forwardslash.chevron.right", ["snippet", "```", "pre"], "Advanced", .turnInto(.code(language: ""))),
             item("divider", "Divider", "Visually divide blocks", "minus", ["hr", "line", "---", "separator"], "Advanced", .turnInto(.divider)),
             item("image", "Image", "Link an image by URL", "photo", ["picture", "img"], "Advanced", .turnInto(.image)),
-            item("table", "Table", "A simple table (raw Markdown)", "tablecells", ["grid", "|"], "Advanced", .turnInto(.table)),
+            item("table", "Table", "Rows and columns", "tablecells", ["grid", "|"], "Advanced", .turnInto(.table)),
+            item("upload", "Image or PDF", "Upload an image or PDF from your Mac", "paperclip", ["upload", "file", "attach", "photo", "picture", "pdf", "document"], "Media", .uploadFile),
+            item("importtext", "Import text", "Read the text from an image or PDF (OCR)", "doc.text.viewfinder", ["ocr", "scan", "extract", "import", "pdf", "image", "text"], "Media", .importText),
             item("pagelink", "Link to page", "Insert a link to another page", "link", ["mention", "page", "@"], "Advanced", .linkToPage),
             item("askai", "Ask AI", "Ask a question about your notes", "sparkles", ["ai", "question", "chat", "assistant"], "AI", .askAI),
             item("ai-continue", "AI: Continue writing", "Let AI continue this page", "pencil.line", ["ai", "write"], "AI", .ai(.continue)),
@@ -429,5 +441,14 @@ public enum SlashMenu {
         }
         return all.enumerated().compactMap { n, it in score(it).map { (it, $0, n) } }
             .sorted { ($0.1, $0.2) < ($1.1, $1.2) }.map(\.0)
+    }
+}
+
+extension Block {
+    /// The caret can move into this block's text view. A table shown as a grid has no single text
+    /// view (each cell edits on its own), so arrow keys step over it.
+    public var takesCaret: Bool {
+        if kind == .table { return MarkdownTable.parse(text) == nil }
+        return kind.hasText
     }
 }

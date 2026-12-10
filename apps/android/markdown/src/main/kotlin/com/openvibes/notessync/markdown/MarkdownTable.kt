@@ -1,0 +1,162 @@
+package com.openvibes.notessync.markdown
+
+/**
+ * A GFM pipe table, parsed from a [MarkdownBlock.Table]'s raw Markdown so the editor can show a grid.
+ *
+ * The block keeps its raw Markdown: a table nobody touches round-trips byte for byte. Once a cell,
+ * row or column is edited, the block's text becomes [serialize], the canonical form (columns padded
+ * so they line up, one space inside each pipe). Cell text is inline Markdown; a `|` inside a cell is
+ * stored unescaped here and written as `\|`. Same rules as the macOS `MarkdownTable`.
+ */
+data class MarkdownTable(
+    val header: List<String>,
+    val align: List<Align>,
+    val rows: List<List<String>>,
+) {
+    enum class Align { NONE, LEFT, CENTER, RIGHT }
+
+    val columnCount: Int get() = header.size
+
+    fun cell(row: Int, col: Int): String {
+        if (col !in 0 until columnCount) return ""
+        if (row < 0) return header[col]
+        return rows.getOrNull(row)?.getOrNull(col) ?: ""
+    }
+
+    /** Row -1 is the header. */
+    fun withCell(row: Int, col: Int, text: String): MarkdownTable {
+        if (col !in 0 until columnCount) return this
+        val t = text.replace("\n", " ")
+        if (row < 0) return copy(header = header.toMutableList().also { it[col] = t })
+        if (row !in rows.indices) return this
+        return copy(rows = rows.mapIndexed { r, cells -> if (r == row) cells.toMutableList().also { it[col] = t } else cells })
+    }
+
+    fun withRowInserted(index: Int): MarkdownTable =
+        copy(rows = rows.toMutableList().also { it.add(index.coerceIn(0, rows.size), List(columnCount) { "" }) })
+
+    fun withRowRemoved(index: Int): MarkdownTable =
+        if (index !in rows.indices) this else copy(rows = rows.toMutableList().also { it.removeAt(index) })
+
+    fun withColumnInserted(index: Int): MarkdownTable {
+        val i = index.coerceIn(0, columnCount)
+        return MarkdownTable(
+            header = header.toMutableList().also { it.add(i, "") },
+            align = align.toMutableList().also { it.add(i, Align.NONE) },
+            rows = rows.map { r -> r.toMutableList().also { it.add(i, "") } },
+        )
+    }
+
+    fun withColumnRemoved(index: Int): MarkdownTable {
+        if (columnCount <= 1 || index !in 0 until columnCount) return this
+        return MarkdownTable(
+            header = header.toMutableList().also { it.removeAt(index) },
+            align = align.toMutableList().also { it.removeAt(index) },
+            rows = rows.map { r -> r.toMutableList().also { it.removeAt(index) } },
+        )
+    }
+
+    fun withAlign(col: Int, a: Align): MarkdownTable =
+        if (col !in 0 until columnCount) this else copy(align = align.toMutableList().also { it[col] = a })
+
+    /** Canonical Markdown: `| a | b |` rows, columns padded to the same width. */
+    fun serialize(): String {
+        val n = columnCount
+        fun esc(s: String) = s.replace("\n", " ").replace("|", "\\|")
+        val head = header.map(::esc)
+        val body = rows.map { r -> r.map(::esc) }
+        val width = IntArray(n) { c ->
+            maxOf(3, head[c].codePointCount(0, head[c].length), body.maxOfOrNull { it[c].codePointCount(0, it[c].length) } ?: 0)
+        }
+        fun line(cells: List<String>) = "| " + (0 until n).joinToString(" | ") { c ->
+            cells[c] + " ".repeat(width[c] - cells[c].codePointCount(0, cells[c].length))
+        } + " |"
+        val delim = "| " + (0 until n).joinToString(" | ") { c ->
+            val w = width[c]
+            when (align[c]) {
+                Align.NONE -> "-".repeat(w)
+                Align.LEFT -> ":" + "-".repeat(w - 1)
+                Align.RIGHT -> "-".repeat(w - 1) + ":"
+                Align.CENTER -> ":" + "-".repeat(w - 2) + ":"
+            }
+        } + " |"
+        return (listOf(line(head), delim) + body.map(::line)).joinToString("\n")
+    }
+
+    companion object {
+        /** Builds a table, padding every row (and the header) to the widest row. */
+        fun of(header: List<String>, align: List<Align> = emptyList(), rows: List<List<String>>): MarkdownTable {
+            val n = maxOf(1, header.size, rows.maxOfOrNull { it.size } ?: 0)
+            fun <T> pad(list: List<T>, fill: T) = if (list.size >= n) list else list + List(n - list.size) { fill }
+            return MarkdownTable(pad(header, ""), pad(align, Align.NONE), rows.map { pad(it, "") })
+        }
+
+        fun blank(columns: Int = 3, rows: Int = 2): MarkdownTable {
+            val c = columns.coerceAtLeast(1)
+            return of(
+                header = (1..c).map { "Column $it" },
+                rows = List(rows.coerceAtLeast(1)) { List(c) { "" } },
+            )
+        }
+
+        /** Null when the text isn't a GFM table (no delimiter row under the header). */
+        fun parse(text: String): MarkdownTable? {
+            val lines = text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.size < 2) return null
+            val aligns = delimiter(lines[1]) ?: return null
+            val header = splitRow(lines[0])
+            if (header.isEmpty()) return null
+            return of(header, aligns, lines.drop(2).map(::splitRow))
+        }
+
+        private fun delimiter(line: String): List<Align>? {
+            val cells = splitRow(line)
+            if (cells.isEmpty()) return null
+            return cells.map { c ->
+                val s = c.trim()
+                val left = s.startsWith(":")
+                val right = s.endsWith(":")
+                val dashes = s.trim(':')
+                if (dashes.isEmpty() || dashes.any { it != '-' }) return null
+                when {
+                    left && right -> Align.CENTER
+                    left -> Align.LEFT
+                    right -> Align.RIGHT
+                    else -> Align.NONE
+                }
+            }
+        }
+
+        /** Splits `| a | b \| c |` into `[a, b | c]`. Pipes inside backtick code spans don't split. */
+        internal fun splitRow(line: String): List<String> {
+            var s = line.trim()
+            if (s.startsWith("|")) s = s.substring(1)
+            if (s.endsWith("|") && !s.endsWith("\\|")) s = s.dropLast(1)
+            val cells = mutableListOf<String>()
+            val cur = StringBuilder()
+            var inCode = 0
+            var i = 0
+            while (i < s.length) {
+                val ch = s[i]
+                if (ch == '\\' && i + 1 < s.length && s[i + 1] == '|') {
+                    cur.append('|'); i += 2; continue
+                }
+                if (ch == '`') {
+                    var run = 0
+                    while (i < s.length && s[i] == '`') { run++; i++ }
+                    cur.append("`".repeat(run))
+                    if (inCode == 0) inCode = run else if (inCode == run) inCode = 0
+                    continue
+                }
+                if (ch == '|' && inCode == 0) {
+                    cells.add(cur.toString().trim()); cur.setLength(0)
+                } else {
+                    cur.append(ch)
+                }
+                i++
+            }
+            cells.add(cur.toString().trim())
+            return cells
+        }
+    }
+}

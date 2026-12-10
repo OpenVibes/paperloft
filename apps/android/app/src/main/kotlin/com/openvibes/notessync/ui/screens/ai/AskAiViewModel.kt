@@ -74,7 +74,7 @@ class AskAiViewModel(
                 _uiState.update {
                     it.copy(
                         isOffline = true,
-                        statusNotice = "AI needs a connection to your NotesSync server.",
+                        statusNotice = "AI needs a connection to your Paperloft server.",
                     )
                 }
             } catch (e: ApiException.HttpError) {
@@ -151,7 +151,7 @@ class AskAiViewModel(
                     it.copy(
                         isSending = false,
                         isOffline = true,
-                        statusNotice = "AI needs a connection to your NotesSync server.",
+                        statusNotice = "AI needs a connection to your Paperloft server.",
                         messages = it.messages + errMsg,
                     )
                 }

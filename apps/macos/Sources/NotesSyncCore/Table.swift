@@ -1,0 +1,171 @@
+import Foundation
+
+/// A GFM pipe table, parsed from a `.table` block's text so the editor can show it as a grid.
+///
+/// The block keeps the raw Markdown: a table the user never touches round-trips byte for byte. Once a
+/// cell, row or column is edited, the block's text becomes `serialize()`, the canonical form (cells
+/// padded so the columns line up, one space inside each pipe). Cell text is inline Markdown; a `|`
+/// inside a cell is stored unescaped here and written as `\|`.
+public struct MarkdownTable: Equatable, Sendable {
+    public enum Align: String, Sendable, CaseIterable { case none, left, center, right }
+
+    public var header: [String]
+    public var align: [Align]
+    public var rows: [[String]]
+
+    public var columnCount: Int { header.count }
+
+    public init(header: [String], align: [Align]? = nil, rows: [[String]]) {
+        let n = max(1, header.count, rows.map(\.count).max() ?? 0)
+        self.header = Self.pad(header, n)
+        self.align = Self.pad(align ?? [], n, with: .none)
+        self.rows = rows.map { Self.pad($0, n) }
+    }
+
+    /// An empty table with `columns` columns and `rows` body rows.
+    public static func blank(columns: Int = 3, rows: Int = 2) -> MarkdownTable {
+        MarkdownTable(header: (1...max(1, columns)).map { "Column \($0)" },
+                      rows: Array(repeating: Array(repeating: "", count: max(1, columns)), count: max(1, rows)))
+    }
+
+    // MARK: Parsing
+
+    /// Nil when the text isn't a GFM table (no delimiter row under the header), so the editor falls
+    /// back to showing the raw text.
+    public static func parse(_ text: String) -> MarkdownTable? {
+        let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard lines.count >= 2, let aligns = delimiter(lines[1]) else { return nil }
+        let header = splitRow(lines[0])
+        guard !header.isEmpty else { return nil }
+        let body = lines.dropFirst(2).map(splitRow)
+        return MarkdownTable(header: header, align: aligns, rows: Array(body))
+    }
+
+    private static func delimiter(_ line: String) -> [Align]? {
+        let cells = splitRow(line)
+        guard !cells.isEmpty else { return nil }
+        var out: [Align] = []
+        for c in cells {
+            let s = c.trimmingCharacters(in: .whitespaces)
+            let left = s.hasPrefix(":"), right = s.hasSuffix(":")
+            let dashes = s.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+            guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            out.append(left && right ? .center : left ? .left : right ? .right : .none)
+        }
+        return out
+    }
+
+    /// Splits `| a | b \| c |` into `["a", "b | c"]`. Pipes inside backtick code spans don't split.
+    static func splitRow(_ line: String) -> [String] {
+        var s = Substring(line.trimmingCharacters(in: .whitespaces))
+        if s.hasPrefix("|") { s = s.dropFirst() }
+        if s.hasSuffix("|"), !s.hasSuffix("\\|") { s = s.dropLast() }
+        var cells: [String] = []
+        var cur = ""
+        var inCode = 0  // length of the backtick run that opened the current code span
+        let chars = Array(s)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == "\\", i + 1 < chars.count, chars[i + 1] == "|" {
+                cur.append("|")
+                i += 2
+                continue
+            }
+            if ch == "`" {
+                var run = 0
+                while i < chars.count, chars[i] == "`" { run += 1; i += 1 }
+                cur.append(String(repeating: "`", count: run))
+                if inCode == 0 { inCode = run } else if inCode == run { inCode = 0 }
+                continue
+            }
+            if ch == "|", inCode == 0 {
+                cells.append(cur.trimmingCharacters(in: .whitespaces))
+                cur = ""
+            } else {
+                cur.append(ch)
+            }
+            i += 1
+        }
+        cells.append(cur.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    // MARK: Writing
+
+    /// Canonical Markdown: `| a | b |` rows, columns padded to the same width.
+    public func serialize() -> String {
+        let n = columnCount
+        let esc: (String) -> String = { $0.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "\\|") }
+        let head = header.map(esc)
+        let body = rows.map { $0.map(esc) }
+        var width = Array(repeating: 3, count: n)
+        // Widths count Unicode scalars, like the Android and server serializers, so every client
+        // writes the same bytes for the same table.
+        func len(_ s: String) -> Int { s.unicodeScalars.count }
+        for c in 0..<n {
+            width[c] = max(width[c], len(head[c]), body.map { len($0[c]) }.max() ?? 0)
+        }
+        func line(_ cells: [String]) -> String {
+            "| " + (0..<n).map { c in cells[c] + String(repeating: " ", count: width[c] - len(cells[c])) }.joined(separator: " | ") + " |"
+        }
+        let delim = "| " + (0..<n).map { c -> String in
+            let w = width[c]
+            switch align[c] {
+            case .none: return String(repeating: "-", count: w)
+            case .left: return ":" + String(repeating: "-", count: w - 1)
+            case .right: return String(repeating: "-", count: w - 1) + ":"
+            case .center: return ":" + String(repeating: "-", count: w - 2) + ":"
+            }
+        }.joined(separator: " | ") + " |"
+        return ([line(head), delim] + body.map(line)).joined(separator: "\n")
+    }
+
+    // MARK: Editing (row -1 is the header row)
+
+    public func cell(_ row: Int, _ col: Int) -> String {
+        guard col >= 0, col < columnCount else { return "" }
+        if row < 0 { return header[col] }
+        return rows.indices.contains(row) ? rows[row][col] : ""
+    }
+
+    public mutating func setCell(_ row: Int, _ col: Int, _ text: String) {
+        guard col >= 0, col < columnCount else { return }
+        let t = text.replacingOccurrences(of: "\n", with: " ")
+        if row < 0 { header[col] = t } else if rows.indices.contains(row) { rows[row][col] = t }
+    }
+
+    public mutating func insertRow(at index: Int) {
+        rows.insert(Array(repeating: "", count: columnCount), at: min(max(0, index), rows.count))
+    }
+
+    public mutating func removeRow(_ index: Int) {
+        guard rows.indices.contains(index) else { return }
+        rows.remove(at: index)
+    }
+
+    public mutating func insertColumn(at index: Int) {
+        let i = min(max(0, index), columnCount)
+        header.insert("", at: i)
+        align.insert(.none, at: i)
+        for r in rows.indices { rows[r].insert("", at: i) }
+    }
+
+    public mutating func removeColumn(_ index: Int) {
+        guard columnCount > 1, index >= 0, index < columnCount else { return }
+        header.remove(at: index)
+        align.remove(at: index)
+        for r in rows.indices { rows[r].remove(at: index) }
+    }
+
+    public mutating func setAlign(_ col: Int, _ a: Align) {
+        guard col >= 0, col < columnCount else { return }
+        align[col] = a
+    }
+
+    private static func pad<T>(_ a: [T], _ n: Int, with fill: T) -> [T] {
+        a.count >= n ? a : a + Array(repeating: fill, count: n - a.count)
+    }
+
+    private static func pad(_ a: [String], _ n: Int) -> [String] { pad(a, n, with: "") }
+}

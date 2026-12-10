@@ -58,6 +58,8 @@ final class AppModel {
     var transformJob: AIJob?
     var confirmLogout = false
     var toast: String?
+    /// "Uploading photo.jpg…" while a file upload or text import runs.
+    var fileJob: String?
     var focusAskField = 0
 
     init(store: LocalStore, tokens: TokenStore) {
@@ -92,6 +94,9 @@ final class AppModel {
         editor.onAskAI = { [weak self] in self?.openAsk() }
         editor.onAIAction = { [weak self] action in self?.startTransform(action) }
         editor.onPickPage = { [weak self] pick in self?.pagePicker = PagePicker(onPick: pick) }
+        editor.onUploadFile = { [weak self] block in self?.chooseFilesToUpload(at: block) }
+        editor.onImportText = { [weak self] block in self?.chooseFileToImportText(at: block) }
+        editor.onOpenFile = { [weak self] id in self?.openFile(id) }
     }
 
     private func observeActivation() {
@@ -447,7 +452,8 @@ final class AppModel {
 
     // MARK: AI
 
-    var aiAvailable: Bool { api != nil && isLoggedIn && syncStatus.state != .offline }
+    /// Snapshot mode has no server; it photographs the panel as it looks when one is reachable.
+    var aiAvailable: Bool { Snapshot.path != nil || (api != nil && isLoggedIn && syncStatus.state != .offline) }
 
     func openAsk() {
         showInspector = true

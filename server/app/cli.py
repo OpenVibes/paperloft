@@ -144,7 +144,7 @@ async def _cmd_reindex(all_pages: bool) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli",
-        description="NotesSync AI server administration CLI",
+        description="Paperloft server administration CLI",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

@@ -27,8 +27,13 @@ class Settings(BaseSettings):
     embed_cache_size: int = Field(default=512, ge=16)
     port: int = 8800
     log_level: str = "INFO"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     max_request_body_bytes: int = 110 * 1024 * 1024
+    files_dir: str = "/data/files"
+    max_upload_bytes: int = Field(default=25 * 1024 * 1024, ge=1024)
+    ocr_languages: str = "eng"
+    ocr_max_pdf_pages: int = Field(default=100, ge=1)
+    ocr_concurrency: int = Field(default=2, ge=1)
 
 
 @lru_cache(maxsize=1)

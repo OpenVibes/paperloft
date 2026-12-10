@@ -7,6 +7,8 @@ public struct InlineSpan: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         case bold, italic, strike, code
         case link(String)
+        /// `[text]{.red}`, `[text]{.bg-yellow}`, `[text]{.red .bg-yellow}`, and `==text==` (= bg yellow).
+        case colored(text: NoteColor?, background: NoteColor?)
     }
 
     public var kind: Kind
@@ -19,6 +21,33 @@ public struct InlineSpan: Equatable, Sendable {
     public var isPageLink: Bool {
         if case let .link(url) = kind { return InlineMarkdown.pageID(fromURL: url) != nil }
         return false
+    }
+}
+
+/// The note colors (CONTRACT §3): text colors `{.red}` and backgrounds `{.bg-red}`.
+public enum NoteColor: String, CaseIterable, Sendable, Equatable {
+    case gray, brown, orange, yellow, green, blue, purple, pink, red
+
+    public var title: String { rawValue.capitalized }
+
+    /// Parses `{.red .bg-yellow}` (the text between the braces). nil when any token is unknown or
+    /// nothing is set, so the braces stay plain text.
+    public static func parseClasses(_ inner: String) -> (text: NoteColor?, background: NoteColor?)? {
+        var text: NoteColor?, bg: NoteColor?
+        let tokens = inner.split(whereSeparator: { $0 == " " })
+        guard !tokens.isEmpty, tokens.count <= 2 else { return nil }
+        for t in tokens {
+            guard t.hasPrefix(".") else { return nil }
+            let name = t.dropFirst()
+            if name.hasPrefix("bg-"), let c = NoteColor(rawValue: String(name.dropFirst(3))), bg == nil { bg = c }
+            else if let c = NoteColor(rawValue: String(name)), text == nil { text = c }
+            else { return nil }
+        }
+        return (text, bg)
+    }
+
+    public static func classes(text: NoteColor?, background: NoteColor?) -> String {
+        [text.map { "." + $0.rawValue }, background.map { ".bg-" + $0.rawValue }].compactMap { $0 }.joined(separator: " ")
     }
 }
 
@@ -55,6 +84,7 @@ public enum InlineMarkdown {
 
         static let star: UInt16 = 42, tilde: UInt16 = 126, tick: UInt16 = 96, lbr: UInt16 = 91, rbr: UInt16 = 93
         static let lpar: UInt16 = 40, rpar: UInt16 = 41, bslash: UInt16 = 92, space: UInt16 = 32
+        static let lbrace: UInt16 = 123, rbrace: UInt16 = 125, equals: UInt16 = 61
 
         func isSpace(_ c: UInt16) -> Bool { c == 32 || c == 9 || c == 10 || c == 13 }
 
@@ -78,6 +108,36 @@ public enum InlineMarkdown {
                 }
             }
             return nil
+        }
+
+        /// `]` matching the `[` at `i` (code spans and escapes skipped), or nil.
+        func closingBracket(_ i: Int, hi: Int) -> Int? {
+            guard u[i] == Parser.lbr else { return nil }
+            var depth = 1
+            var j = i + 1
+            while j < hi {
+                let c = u[j]
+                if c == Parser.bslash { j += 2; continue }
+                if c == Parser.tick, let code = codeEnd(at: j, hi: hi) { j = code.end; continue }
+                if c == Parser.lbr { depth += 1 }
+                if c == Parser.rbr {
+                    depth -= 1
+                    if depth == 0 { return j }
+                }
+                j += 1
+            }
+            return nil
+        }
+
+        /// `[text]{.red .bg-yellow}` starting at `i`: (index of `]`, end exclusive, colors).
+        func colorSpanAt(_ i: Int, hi: Int) -> (rb: Int, end: Int, text: NoteColor?, bg: NoteColor?)? {
+            guard let j = closingBracket(i, hi: hi), j > i + 1, j + 1 < hi, u[j + 1] == Parser.lbrace else { return nil }
+            var k = j + 2
+            while k < hi, u[k] != Parser.rbrace, u[k] != 10, k - j < 40 { k += 1 }
+            guard k < hi, u[k] == Parser.rbrace else { return nil }
+            let inner = String(decoding: u[(j + 2)..<k], as: UTF16.self)
+            guard let colors = NoteColor.parseClasses(inner) else { return nil }
+            return (j, k + 1, colors.text, colors.background)
         }
 
         /// `[text](url)` starting at `i`: (index of `]`, end exclusive, url).
@@ -173,8 +233,22 @@ public enum InlineMarkdown {
                         emit(.link(link.url), open: i..<(i + 1), close: link.rb..<link.end)
                         parse(i + 1, link.rb, depth: depth + 1)
                         i = link.end
+                    } else if let span = colorSpanAt(i, hi: hi) {
+                        emit(.colored(text: span.text, background: span.bg), open: i..<(i + 1), close: span.rb..<span.end)
+                        parse(i + 1, span.rb, depth: depth + 1)
+                        i = span.end
                     } else {
                         i += 1
+                    }
+                case Parser.equals:
+                    let n = run(Parser.equals, at: i, hi: hi)
+                    if n == 2, i + 2 < hi, !isSpace(u[i + 2]),
+                       let cl = closer(for: Parser.equals, length: 2, from: i + 2, hi: hi, openEnd: i + 2) {
+                        emit(.colored(text: nil, background: .yellow), open: i..<(i + 2), close: cl.start..<cl.end)
+                        parse(i + 2, cl.start, depth: depth + 1)
+                        i = cl.end
+                    } else {
+                        i += n
                     }
                 case Parser.tilde:
                     let n = run(Parser.tilde, at: i, hi: hi)
@@ -305,4 +379,69 @@ public enum InlineFormat {
     }
 
     private static func isSpace(_ c: unichar) -> Bool { c == 32 || c == 9 || c == 10 }
+
+    /// Color the selection: `[sel]{.red}` (text) or `[sel]{.bg-red}` (background). Inside an existing
+    /// color span the span is changed instead; `nil` removes that color (and the span when nothing is
+    /// left). With `highlight`, `==text==` spans count as a yellow background.
+    public static func setColor(_ color: NoteColor?, background: Bool, in text: String, selection: NSRange) -> TextEdit {
+        let ns = text as NSString
+        let sel = NSRange(location: min(selection.location, ns.length), length: min(selection.length, max(0, ns.length - selection.location)))
+        let spans = InlineMarkdown.spans(in: text)
+        let hit = spans.last { span in
+            guard case .colored = span.kind else { return false }
+            if sel.length == 0 { return sel.location >= span.content.location && sel.location <= NSMaxRange(span.content) }
+            return sel.location >= span.range.location && NSMaxRange(sel) <= NSMaxRange(span.range)
+        }
+        if let span = hit, case let .colored(t0, b0) = span.kind {
+            var t = t0, b = b0
+            if background { b = color } else { t = color }
+            let inner = ns.substring(with: span.content)
+            let replacement: String
+            if t == nil && b == nil {
+                replacement = inner
+            } else if t == nil, b == .yellow, ns.substring(with: span.open) == "==" {
+                replacement = "==" + inner + "=="
+            } else {
+                replacement = "[" + inner + "]{" + NoteColor.classes(text: t, background: b) + "}"
+            }
+            let out = ns.replacingCharacters(in: span.range, with: replacement)
+            let lead = replacement.hasPrefix("==") ? 2 : (t == nil && b == nil ? 0 : 1)
+            return TextEdit(text: out, selection: NSRange(location: span.range.location + lead, length: (inner as NSString).length))
+        }
+        guard let color, sel.length > 0 else { return TextEdit(text: text, selection: sel) }
+        var inner = sel
+        while inner.length > 0, isSpace(ns.character(at: inner.location)) { inner.location += 1; inner.length -= 1 }
+        while inner.length > 0, isSpace(ns.character(at: NSMaxRange(inner) - 1)) { inner.length -= 1 }
+        if inner.length == 0 { return TextEdit(text: text, selection: sel) }
+        let body = ns.substring(with: inner)
+        let cls = NoteColor.classes(text: background ? nil : color, background: background ? color : nil)
+        let out = ns.replacingCharacters(in: inner, with: "[" + body + "]{" + cls + "}")
+        return TextEdit(text: out, selection: NSRange(location: inner.location + 1, length: inner.length))
+    }
+
+    /// The highlighter: `==text==` on the selection, or removes the highlight the caret is in.
+    public static func toggleHighlight(in text: String, selection: NSRange) -> TextEdit {
+        let ns = text as NSString
+        let sel = NSRange(location: min(selection.location, ns.length), length: min(selection.length, max(0, ns.length - selection.location)))
+        let spans = InlineMarkdown.spans(in: text)
+        if let span = spans.last(where: { span in
+            guard case let .colored(_, b) = span.kind, b != nil else { return false }
+            if sel.length == 0 { return sel.location >= span.content.location && sel.location <= NSMaxRange(span.content) }
+            return sel.location >= span.range.location && NSMaxRange(sel) <= NSMaxRange(span.range)
+        }) {
+            _ = span
+            return setColor(nil, background: true, in: text, selection: sel)
+        }
+        if sel.length == 0 {
+            let out = ns.replacingCharacters(in: sel, with: "====")
+            return TextEdit(text: out, selection: NSRange(location: sel.location + 2, length: 0))
+        }
+        var inner = sel
+        while inner.length > 0, isSpace(ns.character(at: inner.location)) { inner.location += 1; inner.length -= 1 }
+        while inner.length > 0, isSpace(ns.character(at: NSMaxRange(inner) - 1)) { inner.length -= 1 }
+        if inner.length == 0 { inner = sel }
+        let body = ns.substring(with: inner)
+        let out = ns.replacingCharacters(in: inner, with: "==" + body + "==")
+        return TextEdit(text: out, selection: NSRange(location: inner.location + 2, length: inner.length))
+    }
 }

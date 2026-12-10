@@ -230,3 +230,37 @@ data class AiStatusResponse(
     val llm: AiModelStatusDto = AiModelStatusDto(),
     val index: AiIndexStatusDto = AiIndexStatusDto(),
 )
+
+/** An uploaded image or PDF (CONTRACT §6.6); pages link it as `nsfile://<id>`. */
+@Serializable
+data class UploadedFile(
+    val id: String,
+    val filename: String,
+    @SerialName("mime_type") val mimeType: String,
+    val size: Long,
+    val url: String,
+    val markdown: String,
+)
+
+@Serializable
+data class FileUploadResponse(val file: UploadedFile)
+
+/** Text read from an image or PDF (CONTRACT §6.6). */
+@Serializable
+data class TextImportResponse(
+    val text: String,
+    val method: String = "",
+    val pages: Int = 1,
+    @SerialName("ocr_pages") val ocrPages: Int = 0,
+    val chars: Int = 0,
+)
+
+/** The user's note-taking taste (CONTRACT §4). */
+@Serializable
+data class NoteTaste(
+    val taste: String,
+    @SerialName("updated_at") val updatedAt: String? = null,
+)
+
+@Serializable
+data class NoteTasteRequest(val taste: String)

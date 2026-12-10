@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
@@ -190,6 +191,72 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+
+            item(key = "settings-note-taste") {
+                OutlinedCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Outlined.EditNote, contentDescription = null)
+                            Text("Note-taking taste", style = MaterialTheme.typography.titleMedium)
+                        }
+                        Text(
+                            "Describe how you take notes: how you structure them, the formatting you like, your tone and wording, and how you think things through. The AI in this app and any LLM connected through MCP read this before writing in your notes.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!state.tasteLoaded) {
+                            val msg = state.tasteMessage
+                            if (msg == null) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                TextButton(onClick = viewModel::loadTaste) { Text("Try again") }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = state.tasteDraft,
+                                onValueChange = viewModel::onTasteDraftChange,
+                                placeholder = {
+                                    Text("e.g. Short bullet points, one idea per line. A summary callout at the top. Dates as 6 Dec. No emojis.")
+                                },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                minLines = 6,
+                                maxLines = 16,
+                                isError = state.tasteDraft.length > MAX_TASTE_CHARS,
+                                supportingText = {
+                                    Text("${state.tasteDraft.length} / $MAX_TASTE_CHARS" + (state.tasteMessage?.let { "  ·  $it" } ?: ""))
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (state.tasteDraft.isEmpty()) {
+                                    TextButton(onClick = { viewModel.onTasteDraftChange(TASTE_STARTER) }) { Text("Use template") }
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                TextButton(
+                                    onClick = viewModel::revertTaste,
+                                    enabled = state.tasteDraft != state.tasteSaved && !state.tasteSaving,
+                                ) { Text("Revert") }
+                                Button(
+                                    onClick = viewModel::saveTaste,
+                                    enabled = state.tasteDraft != state.tasteSaved && !state.tasteSaving &&
+                                        state.tasteDraft.length <= MAX_TASTE_CHARS,
+                                ) { Text(if (state.tasteSaving) "Saving…" else "Save") }
+                            }
+                        }
                     }
                 }
             }

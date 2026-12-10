@@ -27,12 +27,20 @@ enum Snapshot {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(900))
             model.refreshTree()
-            let target = model.tree.pages.values.first { $0.page.title == "Getting started" }
+            let target = model.tree.pages.values.first { $0.page.title == (scene == "table" ? "Reading plan" : "Getting started") }
             if scene == "trash" {
                 if let t = model.tree.pages.values.first(where: { $0.page.title == "Old draft" }) { model.moveToTrash(t.id) }
                 model.select(.trash)
             } else if let target {
                 model.open(target.id)
+            }
+            if scene == "table" {
+                model.showInspector = true
+                model.ai.messages = [
+                    .init(role: .user, text: "Which book should I start with?", scopeLabel: "This page"),
+                    .init(role: .assistant, text: "Start with the shortest one you rated highest [1]:\n\n| Book | Pages | Rating |\n|---|---:|:---:|\n| *The Pragmatic Programmer* | 352 | 5 |\n| *Designing Data-Intensive Applications* | 616 | 5 |\n\nBoth are rated 5, so page count decides.",
+                          sources: [AskSource(pageId: target?.id ?? "", title: "Reading plan", headingPath: [], snippet: "Book, pages, rating")], model: "qwen2.5:7b"),
+                ]
             }
             if scene == "ai" {
                 model.showInspector = true
@@ -40,7 +48,7 @@ enum Snapshot {
                     .init(role: .user, text: "What are the open tasks in my project notes?", scopeLabel: "All notes"),
                     .init(role: .assistant, text: "You have **two open tasks**:\n\n1. Ship the sync server [1]\n2. Write the macOS README [2]\n\nThe Android build is already marked done [1].",
                           sources: [AskSource(pageId: target?.id ?? "", title: "Getting started", headingPath: ["Tasks"], snippet: "Ship v1, write docs"),
-                                    AskSource(pageId: target?.id ?? "", title: "NotesSync AI", headingPath: [], snippet: "macOS app: README pending")], model: "qwen2.5:7b"),
+                                    AskSource(pageId: target?.id ?? "", title: "Paperloft", headingPath: [], snippet: "macOS app: README pending")], model: "qwen2.5:7b"),
                 ]
                 model.ai.related = [
                     SearchResult(pageId: model.tree.pages.values.first { $0.page.title == "Weekly sync" }?.id ?? "", title: "Weekly sync", headingPath: ["Decisions"]),
@@ -106,7 +114,7 @@ enum Snapshot {
             return id
         }
         let projects = page("Projects", icon: "🚀", content: "# Projects\n\nEverything in flight.\n", order: 2)
-        let nsa = page("NotesSync AI", icon: "🧠", parent: projects, content: "# NotesSync AI\n\n- [x] Android app\n- [ ] macOS app\n- [ ] Write the README\n", order: 3)
+        let nsa = page("Paperloft", icon: "🧠", parent: projects, content: "# Paperloft\n\n- [x] Android app\n- [ ] macOS app\n- [ ] Write the README\n", order: 3)
         _ = page("Website redesign", icon: "🎨", parent: projects, content: "New homepage.\n", order: 4)
         let meetings = page("Meeting notes", icon: "📅", order: 5)
         _ = page("Weekly sync", icon: "🗓", parent: meetings, content: "## Decisions\n\n- Ship v0.1 this week\n", order: 6)
@@ -116,10 +124,23 @@ enum Snapshot {
         _ = page("Roadmap (conflict copy)", icon: "🧭", content: "# Roadmap\n\nQ1: sync. Q3: AI.\n", order: 10)
         _ = page("Old draft", icon: "🗑", content: "scratch\n", order: 11)
         _ = roadmap
+        _ = page("Reading plan", icon: "📊", content: """
+        Books for this quarter, with a target week for each.
+
+        | Book | Pages | Rating | Status |
+        |---|---:|:---:|---|
+        | *Designing Data-Intensive Applications* | 616 | 5 | Reading, chapter 5 of 12 |
+        | *The Pragmatic Programmer* | 352 | 5 | Done |
+        | **A Philosophy of Software Design** | 190 | 4 | Next: start week 3 |
+        | `Crafting Interpreters` | 640 | 4 | Later |
+
+        Type `/table` for a new one, or ask AI to make one.
+
+        """, order: 12)
 
         let id = Page.newID()
         let content = """
-        Welcome to **NotesSync AI**: notes that work offline, sync to your own server, and can be searched and edited by AI. Type `/` for commands, or select text and press ⌘B, ⌘I or ⌘K.
+        Welcome to **Paperloft**: notes that work offline, sync to your own server, and can be searched and edited by AI. Type `/` for commands, or select text and press ⌘B, ⌘I or ⌘K.
 
         ## What you can write
 
@@ -161,6 +182,6 @@ enum Snapshot {
         store.username = "alice"
         store.serverURL = "http://my-server:8800"
         // One page waiting to sync, so the sidebar shows a pending count.
-        store.setContent(id: nsa, "# NotesSync AI\n\n- [x] Android app\n- [ ] macOS app\n- [ ] Write the README\n- [ ] Ship v0.1\n")
+        store.setContent(id: nsa, "# Paperloft\n\n- [x] Android app\n- [ ] macOS app\n- [ ] Write the README\n- [ ] Ship v0.1\n")
     }
 }

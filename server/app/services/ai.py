@@ -22,11 +22,12 @@ from app.schemas import (
     TransformResponse,
 )
 from app.services.ollama import OllamaClient, OllamaUnavailableError, model_in_tags
+from app.services import taste as taste_service
 from app.services.search import SearchHit, get_subtree_page_ids, run_search
 
 _CITATION_GROUP_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
-_ASK_SYSTEM_PROMPT = """You are a grounded assistant for NotesSync AI. Answer the user's question using ONLY the numbered note sources provided below.
+_ASK_SYSTEM_PROMPT = """You are a grounded assistant for Paperloft, the user's notes app. Answer the user's question using ONLY the numbered note sources provided below.
 
 Rules:
 1. Rely strictly on facts explicitly present in the provided sources. Do not invent facts or extrapolate beyond the sources.
@@ -34,7 +35,7 @@ Rules:
 3. If the sources do not contain the answer, state plainly that the notes do not contain the answer, and do not include fabricated citations.
 4. Format your answer in concise, clean Markdown."""
 
-_TRANSFORM_SYSTEM_PROMPT = """You are an inline Markdown editor assistant for NotesSync AI.
+_TRANSFORM_SYSTEM_PROMPT = """You are an inline Markdown editor assistant for Paperloft, the user's notes app.
 Output ONLY the resulting Markdown text — no preamble, no explanations, no meta-commentary, and do not wrap the response in an outer ```markdown code fence.
 
 Follow this exact Markdown subset:
@@ -354,8 +355,9 @@ async def transform_text(
             prompt_header += f"\nAdditional guidance: {instruction.strip()}"
 
     user_content = f"{page_context}{prompt_header}\n\n---\n{text}"
+    taste, _ = await taste_service.get_taste(session, user_id=user_id)
     messages = [
-        {"role": "system", "content": _TRANSFORM_SYSTEM_PROMPT},
+        {"role": "system", "content": _TRANSFORM_SYSTEM_PROMPT + taste_service.prompt_section(taste)},
         {"role": "user", "content": user_content},
     ]
     num_ctx = _compute_num_ctx(messages, settings.llm_num_ctx)

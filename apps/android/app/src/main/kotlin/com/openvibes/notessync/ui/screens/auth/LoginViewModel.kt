@@ -65,7 +65,7 @@ class LoginViewModel(
         val password = current.password
 
         if (server.isBlank() || server == SessionState.DEFAULT_SERVER_PLACEHOLDER) {
-            _uiState.update { it.copy(errorMessage = "Enter your NotesSync server URL.") }
+            _uiState.update { it.copy(errorMessage = "Enter your Paperloft server URL.") }
             return
         }
         if (username.length !in 3..32 || !USERNAME_REGEX.matches(username)) {

@@ -49,10 +49,17 @@ public final class LocalStore: @unchecked Sendable {
 
     public static func inMemory() throws -> LocalStore { try LocalStore(path: ":memory:") }
 
-    /// `~/Library/Application Support/NotesSync AI/notes.sqlite`
+    /// `~/Library/Application Support/Paperloft/notes.sqlite`. The app was called NotesSync AI before
+    /// 0.2.0: its folder is moved here once, so notes waiting to sync aren't lost.
     public static func defaultURL() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("NotesSync AI", isDirectory: true).appendingPathComponent("notes.sqlite")
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("Paperloft", isDirectory: true)
+        let old = base.appendingPathComponent("NotesSync AI", isDirectory: true)
+        if !fm.fileExists(atPath: dir.path), fm.fileExists(atPath: old.path) {
+            try? fm.moveItem(at: old, to: dir)
+        }
+        return dir.appendingPathComponent("notes.sqlite")
     }
 
     // MARK: Schema

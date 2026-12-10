@@ -20,6 +20,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NotesSyncAI"
+rootProject.name = "Paperloft"
 include(":markdown")
 include(":app")

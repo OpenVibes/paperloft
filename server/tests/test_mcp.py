@@ -122,7 +122,7 @@ async def test_mcp_auth_and_end_to_end_lifecycle(
                 ) as (r_s, w_s, _):
                     async with ClientSession(r_s, w_s) as sess_jwt:
                         init_jwt = await sess_jwt.initialize()
-                        assert init_jwt.serverInfo.name == "NotesSync AI"
+                        assert init_jwt.serverInfo.name == "Paperloft"
 
             # 3. Full E2E flow with personal API token (nsk_...)
             async with httpx.AsyncClient(
@@ -158,6 +158,12 @@ async def test_mcp_auth_and_end_to_end_lifecycle(
                             "list_recent",
                             "find_related",
                             "ask_notes",
+                            "upload_file",
+                            "import_text",
+                            "get_note_taste",
+                            "update_note_taste",
+                            "create_table",
+                            "update_table",
                         }
                         assert tool_names == expected_tools
 

@@ -17,10 +17,10 @@ struct LoginView: View {
             VStack(spacing: 6) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable().frame(width: 64, height: 64)
-                Text("NotesSync AI").font(.system(size: 24, weight: .bold))
+                Text("Paperloft").font(.system(size: 24, weight: .bold))
                 Text(app.sessionExpired
                      ? "Your session has expired. Log in again to keep syncing. Your notes on this Mac are safe."
-                     : "Your notes, offline-first, with AI. Connect to your server to sync.")
+                     : "Your notes, under your own roof. Connect to your server to sync.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

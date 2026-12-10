@@ -1,17 +1,17 @@
 <div align="center">
 
-# NotesSync AI
+# Paperloft
 
 **Your notes shouldn't be stranded across apps you don't control—or invisible to the AI tools you already use.**
 
 A self-hosted, offline-first, Notion-style workspace for macOS and Android with hybrid semantic search, private local AI, and a built-in MCP server.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Release: v0.1.0](https://img.shields.io/badge/Release-v0.1.0-brightgreen.svg)](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)
+[![Release: v0.1.0](https://img.shields.io/badge/Release-v0.1.0-brightgreen.svg)](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%2014%2B%20%7C%20Android%2010%2B%20%7C%20Self--Hosted-475569.svg)](#getting-started)
 [![Stack](https://img.shields.io/badge/Stack-FastAPI%20%C2%B7%20pgvector%20%C2%B7%20Ollama%20%C2%B7%20SwiftUI%20%C2%B7%20Compose%20%C2%B7%20MCP-blueviolet.svg)](#how-it-fits-together)
 
-[The Problem](#the-problem) · [How NotesSync AI Answers It](#how-notessync-ai-answers-it) · [A Day with NotesSync AI](#a-day-with-notessync-ai) · [Getting Started](#getting-started)
+[The Problem](#the-problem) · [How Paperloft Answers It](#how-paperloft-answers-it) · [A Day with Paperloft](#a-day-with-paperloft) · [Getting Started](#getting-started)
 
 </div>
 
@@ -27,9 +27,9 @@ Most note-taking setups break down in the same three places:
 
 ---
 
-## How NotesSync AI Answers It
+## How Paperloft Answers It
 
-NotesSync AI brings your notes back onto hardware you own—without giving up a calm writing experience, instant offline access, or AI assistance:
+Paperloft brings your notes back onto hardware you own—without giving up a calm writing experience, instant offline access, or AI assistance:
 
 - **Offline-first native apps** on **macOS** (SwiftUI + AppKit with SQLite FTS5) and **Android** (Kotlin + Jetpack Compose with Room FTS4) store every page locally so writing and searching work whether you have signal or not.
 - **A self-hosted sync server** (`server/`) built on **FastAPI**, **PostgreSQL 17**, and **pgvector** handles push-then-pull sync, line-by-line three-way merges, and non-destructive conflict copies.
@@ -40,30 +40,30 @@ Everything across the server, macOS app, Android app, and MCP endpoint follows o
 
 ---
 
-## A Day with NotesSync AI
+## A Day with Paperloft
 
 ### Morning at the desk — Writing on the Mac
 
-You sit down with coffee and open **NotesSync AI** on your Mac. No browser tab, no Electron wrapper—just a native macOS 14+ app built with SwiftUI and AppKit, with Favorites pinned at the top and a nested page tree on the left that you can drag to reorder or tuck inside another page.
+You sit down with coffee and open **Paperloft** on your Mac. No browser tab, no Electron wrapper—just a native macOS 14+ app built with SwiftUI and AppKit, with Favorites pinned at the top and a nested page tree on the left that you can drag to reorder or tuck inside another page.
 
 Writing feels effortless. Type `# ` for a heading, `- ` for bullets, `1. ` for numbered steps, `[] ` for a to-do checkbox, `> ` for a quote, ```` ``` ```` for a fenced code block, or `---` for a divider. Hit `/` on a fresh line to drop in GitHub-style callouts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) or invoke AI actions without leaving the keyboard. Inline formatting (`⌘B`, `⌘I`, `⌘E`, `⇧⌘X`, `⌘K` for web or `page://` links) styles in place and gently fades out the raw Markdown syntax until your cursor touches it.
 
 Every keystroke saves immediately to your local SQLite database and quietly syncs to your server about two seconds after you pause.
 
 <p align="center">
-  <img src="docs/images/mac-page.png" alt="NotesSync AI on macOS showing the sidebar page tree, Favorites, block editor with tasks, quote, callout, conflict badge, and sync status bar" width="860">
+  <img src="docs/images/mac-page.png" alt="Paperloft on macOS showing the sidebar page tree, Favorites, block editor with tasks, quote, callout, conflict badge, and sync status bar" width="860">
 </p>
 
 Mid-sentence, you remember a related decision buried somewhere in last week's project notes. Press `⌘K` and the quick switcher appears instantly—searching local **SQLite FTS5** right away and layering in the server's **hybrid search** (PostgreSQL `tsvector` + `unaccent`, `pg_trgm` fuzzy title matching, and `bge-m3` embeddings merged with reciprocal rank fusion) as soon as the response lands.
 
 <p align="center">
-  <img src="docs/images/mac-switcher.png" alt="NotesSync AI Cmd+K quick switcher modal showing recent pages with icons and parent breadcrumbs" width="860">
+  <img src="docs/images/mac-switcher.png" alt="Paperloft Cmd+K quick switcher modal showing recent pages with icons and parent breadcrumbs" width="860">
 </p>
 
 Before your morning sync, you want a quick check across your workspace: *What tasks are still open?* Press `⌥⌘I` to open the **Ask AI** panel, switch between **This page** and **All notes**, and ask in plain English. Because the server splits notes into Markdown-aware chunks along headings (never cutting a fenced code block in half), `qwen2.5:7b` answers strictly from your own notes with clickable `[1]`, `[2]` citations and source previews—plus a **Related pages** list at the bottom. Need to tighten a rough paragraph or pull out action items? Open the sparkles menu in the toolbar to summarize, improve, fix grammar, make shorter or longer, continue writing, translate, or run a custom instruction, then **Insert below** or **Replace**.
 
 <p align="center">
-  <img src="docs/images/mac-ai.png" alt="NotesSync AI Ask AI panel showing cited answers from qwen2.5:7b with clickable sources, Insert into page button, Related pages, and clear offline indicator" width="860">
+  <img src="docs/images/mac-ai.png" alt="Paperloft Ask AI panel showing cited answers from qwen2.5:7b with clickable sources, Insert into page button, Related pages, and clear offline indicator" width="860">
 </p>
 
 ---
@@ -83,7 +83,7 @@ As soon as your phone regains connectivity, **WorkManager** (alongside foregroun
 And if you clear out old scratch pages during the day, nothing disappears irrevocably—deleted pages and their sub-page trees wait in **Trash** until you click **Restore** or **Delete forever**.
 
 <p align="center">
-  <img src="docs/images/mac-trash.png" alt="NotesSync AI Trash view showing a deleted page with Restore, Delete forever, and Empty Trash controls" width="860">
+  <img src="docs/images/mac-trash.png" alt="Paperloft Trash view showing a deleted page with Restore, Delete forever, and Empty Trash controls" width="860">
 </p>
 
 ---
@@ -104,7 +104,7 @@ Now ask Claude something natural:
 
 > *"Look at my recent meeting notes, gather the remaining open tasks into my Roadmap checklist, and move the old scratch draft to Trash."*
 
-Claude connects directly to NotesSync AI's built-in `/mcp` endpoint over Streamable HTTP and works through the exact same page service your apps use—calling `list_recent`, `read_page`, `edit_page` (atomic find-and-replace with optional `expected_rev` conflict checks), `append_to_page`, or `delete_page`. Every change logs a `page_revisions` entry (`source = "mcp"`), increments `seq`, queues background re-indexing (~2 seconds later), and syncs down to both your Mac and Android phone automatically.
+Claude connects directly to Paperloft's built-in `/mcp` endpoint over Streamable HTTP and works through the exact same page service your apps use—calling `list_recent`, `read_page`, `edit_page` (atomic find-and-replace with optional `expected_rev` conflict checks), `append_to_page`, or `delete_page`. Every change logs a `page_revisions` entry (`source = "mcp"`), increments `seq`, queues background re-indexing (~2 seconds later), and syncs down to both your Mac and Android phone automatically.
 
 ---
 
@@ -112,7 +112,7 @@ Claude connects directly to NotesSync AI's built-in `/mcp` endpoint over Streama
 
 ```mermaid
 flowchart LR
-  Mac["macOS App\nSwiftUI · SQLite + FTS5"] <-->|"HTTP /api/v1\nPush & Pull Sync"| Server["NotesSync Server\nFastAPI · Port 8800"]
+  Mac["macOS App\nSwiftUI · SQLite + FTS5"] <-->|"HTTP /api/v1\nPush & Pull Sync"| Server["Paperloft Server\nFastAPI · Port 8800"]
   Android["Android App\nCompose · Room + FTS4"] <-->|"HTTP /api/v1\nPush & Pull Sync"| Server
   MCP["Claude Code / Claude Desktop\n14 Tools · Bearer nsk_..."] <-->|"Streamable HTTP\n/mcp"| Server
   Server <--> DB["PostgreSQL 17\npgvector · tsvector · pg_trgm"]
@@ -128,7 +128,7 @@ flowchart LR
 | **Read & Write** | `read_page`, `create_page`, `update_page`, `edit_page`, `append_to_page` |
 | **Organize** | `move_page`, `delete_page`, `restore_page` |
 
-- **Markdown subset (`docs/CONTRACT.md` §3):** Headings (`#`–`###`), paragraphs, nested bullet/numbered/to-do lists, quotes, GitHub callouts (`[!NOTE]`–`[!CAUTION]`), fenced code blocks, dividers, URL images, pipe tables (raw text), inline styling, and internal `page://<id>` links—verified byte-for-byte against `docs/fixtures/markdown/`.
+- **Markdown subset (`docs/CONTRACT.md` §3):** Headings (`#`–`###`), paragraphs, nested bullet/numbered/to-do lists, quotes, GitHub callouts (`[!NOTE]`–`[!CAUTION]`), fenced code blocks, dividers, URL images, pipe tables (editable grids), inline styling, and internal `page://<id>` links—verified byte-for-byte against `docs/fixtures/markdown/`.
 - **Markdown-aware chunking:** Pages split at heading boundaries into ~1,200-character chunks (hard max 2,000, ~150 overlap) without ever splitting inside a fenced code block.
 - **Sync & auth:** Client-generated UUID v4 IDs, push batches up to 100 changes, paginated pulls up to 500 changes per request, Argon2id password hashing, 1-hour access JWTs with 90-day rotating refresh tokens, and hashed `nsk_` personal API tokens.
 
@@ -168,10 +168,10 @@ curl http://my-server:8800/api/v1/health
 
 ### 2. Install the macOS and Android apps
 
-Prebuilt binaries are available on the **[v0.1.0 Release](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)**:
+Prebuilt binaries are available on the **[v0.1.0 Release](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)**:
 
-- **macOS (macOS 14+ on Apple silicon):** Download `NotesSync-AI-0.1.0.dmg` and drag **NotesSync AI** to Applications. Because the build is ad-hoc signed and not notarized, right-click the app and choose **Open** the first time you launch it.
-- **Android (Android 10+):** Download `NotesSync-AI-0.1.0.apk`, open it on your device, and allow installing from that source.
+- **macOS (macOS 14+ on Apple silicon):** Download `Paperloft-AI-0.1.0.dmg` and drag **Paperloft** to Applications. Because the build is ad-hoc signed and not notarized, right-click the app and choose **Open** the first time you launch it.
+- **Android (Android 10+):** Download `Paperloft-AI-0.1.0.apk`, open it on your device, and allow installing from that source.
 
 On first launch, enter your server URL (such as `http://my-server:8800`), create your first account or log in, and your local workspace is ready—online or off.
 

@@ -1,5 +1,10 @@
 package com.openvibes.notessync.ui.screens.editor
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -100,9 +105,44 @@ fun EditorScreen(
     var showConflictDialog by remember { mutableStateOf(false) }
     var showSyncErrorDialog by remember { mutableStateOf(false) }
     var aiSourceSnapshot by remember { mutableStateOf("" to false) }
+    var showColorDialog by remember { mutableStateOf(false) }
+
+    // Images and PDFs: upload them into the page, or read their text into it (CONTRACT §6.6).
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val fileTypes = remember { arrayOf("image/*", "application/pdf") }
+    val pickFilesToUpload = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.uploadFiles(context.contentResolver, uris)
+    }
+    val pickFileToImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importText(context.contentResolver, uri)
+    }
+    val clearSlashCommand = {
+        val fid = state.focusedBlockId
+        if (fid != null && state.slashQuery != null) {
+            viewModel.onBlockValueChange(fid, "", TextRange.Zero, null)
+        }
+    }
+    val startUpload = {
+        clearSlashCommand()
+        viewModel.rememberFileAnchor()
+        pickFilesToUpload.launch(fileTypes)
+    }
+    val startImport = {
+        clearSlashCommand()
+        viewModel.rememberFileAnchor()
+        pickFileToImport.launch(fileTypes)
+    }
+    LaunchedEffect(state.fileMessage) {
+        val message = state.fileMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.consumeFileMessage()
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
+          Column {
             TopAppBar(
                 title = {
                     Row(
@@ -231,6 +271,20 @@ fun EditorScreen(
                     }
                 },
             )
+            val fileJob = state.fileJob
+            if (fileJob != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Text(fileJob, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+          }
         },
         bottomBar = {
             if (state.focusedBlockId != null) {
@@ -262,6 +316,8 @@ fun EditorScreen(
                                 }
                             },
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            onUploadFile = startUpload,
+                            onImportText = startImport,
                         )
                     }
                     FormattingToolbar(
@@ -282,6 +338,9 @@ fun EditorScreen(
                             focusManager.clearFocus()
                             viewModel.onFocusBlock(null)
                         },
+                        onHighlight = viewModel::toggleHighlightOnFocused,
+                        onColor = { showColorDialog = true },
+                        onAttach = startUpload,
                     )
                 }
             }
@@ -421,6 +480,7 @@ fun EditorScreen(
                     onUpdateCalloutType = { type -> viewModel.updateCalloutType(block.id, type) },
                     onEditImage = { alt, url -> viewModel.updateImageBlock(block.id, alt, url) },
                     onDeleteBlock = { viewModel.removeBlock(block.id) },
+                    onUpdateTable = { md -> viewModel.updateTableBlock(block.id, md) },
                 )
             }
 
@@ -635,6 +695,16 @@ fun EditorScreen(
             allowRootOption = true,
             onSelect = { dest -> viewModel.movePage(dest?.id) },
             onDismiss = { showMoveDialog = false },
+        )
+    }
+
+    if (showColorDialog) {
+        ColorPickerDialog(
+            onPick = { color, background ->
+                viewModel.setColorOnFocused(color, background)
+                showColorDialog = false
+            },
+            onDismiss = { showColorDialog = false },
         )
     }
 

@@ -30,6 +30,9 @@ services:
         condition: service_healthy
     env_file:
       - .env
+    volumes:
+      - files:/data/files
 
 volumes:
   notessync_pgdata:
+  files:

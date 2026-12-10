@@ -25,7 +25,7 @@ struct SidebarView: View {
                         // Not tagged: the same page is selected in the tree below, and one row is enough.
                         PageRow(page: lp, depth: 0, hasChildren: false, showsDisclosure: false)
                             .background(RoundedRectangle(cornerRadius: 5).fill(app.currentPageID == lp.id ? Color.primary.opacity(0.10) : .clear))
-                            .onTapGesture { app.open(lp.id) }
+                            .simultaneousGesture(TapGesture().onEnded { app.open(lp.id) })
                     }
                 }
             }
@@ -85,24 +85,28 @@ private struct PageRow: View {
 
     private var isRenaming: Bool { app.renamingID == page.id }
     private let rowHeight: CGFloat = 26
+    private let chevronWidth: CGFloat = 22
+    /// x where the expand arrow's hit area ends; a click left of it only toggles the arrow.
+    private var chevronEnd: CGFloat { showsDisclosure && hasChildren ? CGFloat(depth) * 14 + chevronWidth + 2 : -1 }
+
+    private func toggleExpanded() {
+        if app.expanded.contains(page.id) { app.expanded.remove(page.id) } else { app.expanded.insert(page.id) }
+    }
 
     var body: some View {
         HStack(spacing: 4) {
             if showsDisclosure {
                 Color.clear.frame(width: CGFloat(depth) * 14, height: 1)
-                Button {
-                    if app.expanded.contains(page.id) { app.expanded.remove(page.id) } else { app.expanded.insert(page.id) }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(app.expanded.contains(page.id) ? 90 : 0))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 14, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .opacity(hasChildren ? 1 : 0)
-                .disabled(!hasChildren)
+                // The arrow is drawn here; its clicks are handled by the row's tap gesture below
+                // (a Button inside a draggable List row loses clicks), over the full row height.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .rotationEffect(.degrees(app.expanded.contains(page.id) ? 90 : 0))
+                    .foregroundStyle(.secondary)
+                    .frame(width: chevronWidth, height: rowHeight)
+                    .opacity(hasChildren ? 1 : 0)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(app.expanded.contains(page.id) ? "Collapse" : "Expand")
             }
             Text(page.page.icon ?? "📄")
                 .font(.system(size: 14))
@@ -150,6 +154,12 @@ private struct PageRow: View {
         }
         .frame(height: rowHeight)
         .contentShape(Rectangle())
+        // Select on click even though the row is also draggable: List's own selection loses many clicks
+        // to the .onDrag recognizer. open() ignores a page that is already open, so a double fire is harmless.
+        .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+            guard !isRenaming, showsDisclosure else { return }
+            if tap.location.x <= chevronEnd { toggleExpanded() } else { app.open(page.id) }
+        })
         .onHover { hovering = $0 }
         .overlay(alignment: .top) { if zone == .before { dropLine } }
         .overlay(alignment: .bottom) { if zone == .after { dropLine } }

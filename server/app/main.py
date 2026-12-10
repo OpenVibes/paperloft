@@ -16,7 +16,7 @@ from app.db import create_engine, create_session_factory
 from app.errors import error_response, register_exception_handlers
 from app.logging import configure_logging
 from app.mcp_server import create_mcp_bundle
-from app.routers import auth, health, pages, search_ai, sync
+from app.routers import auth, files, health, pages, search_ai, sync
 from app.services.indexer import IndexWorker, verify_embedding_dimension
 from app.services.ollama import OllamaClient
 
@@ -185,7 +185,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     await application.state.db_engine.dispose()
 
     application = FastAPI(
-        title="NotesSync AI Server",
+        title="Paperloft Server",
         version=cfg.app_version,
         lifespan=lifespan,
     )
@@ -212,6 +212,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(sync.router)
     application.include_router(pages.router)
     application.include_router(search_ai.router)
+    application.include_router(files.router)
 
     mcp_server, mcp_asgi = create_mcp_bundle(application)
     application.state.mcp_server = mcp_server

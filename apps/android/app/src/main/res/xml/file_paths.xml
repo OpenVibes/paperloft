@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- FileCache keeps uploaded files here; they are shared read-only to open in a viewer. -->
+    <cache-path name="files" path="files/" />
+</paths>

@@ -1,6 +1,6 @@
-# NotesSync AI — MCP Server Guide
+# Paperloft — MCP Server Guide
 
-NotesSync AI exposes a built-in **Model Context Protocol (MCP)** server over **Streamable HTTP** at `/mcp` on the sync server (default port `8800`). Any MCP-compatible AI client (such as Claude Code or Claude Desktop) can search, read, create, edit, organize, and ask questions about your notes.
+Paperloft exposes a built-in **Model Context Protocol (MCP)** server over **Streamable HTTP** at `/mcp` on the sync server (default port `8800`). Any MCP-compatible AI client (such as Claude Code or Claude Desktop) can search, read, create, edit, organize, and ask questions about your notes.
 
 Every write made through MCP goes through the exact same page service as sync: it creates a `page_revisions` entry (`source = "mcp"`), increments `rev` and `seq`, queues background re-indexing, and syncs to your macOS and Android apps automatically.
 
@@ -121,12 +121,18 @@ All page IDs are lowercase UUID v4 strings.
 | `update_page` | `page_id`, `title?`, `content?`, `icon?`, `is_favorite?`, `expected_rev?` | Replace specified fields on a page. Pass `expected_rev` to fail fast if a device edited the page since your last read. |
 | `edit_page` | `page_id`, `edits: [{old_text, new_text}]`, `expected_rev?` | Atomically apply ordered exact find-and-replace edits. Each `old_text` must match **exactly once** (otherwise zero edits are applied and an error explains why). |
 | `append_to_page` | `page_id`, `content`, `under_heading?` | Append Markdown to the end of the page or the end of a specific heading section. |
+| `create_table` | `page_id`, `columns`, `rows`, `align?`, `under_heading?`, `intro?` | Add a table (shown as an editable grid in the apps) at the end of the page or a section. Cells are inline Markdown, one line each. |
+| `update_table` | `page_id`, `table_number?`, `columns?`, `rows?`, `append_rows?`, `set_cells?`, `align?`, `delete?` | Change the n-th table on a page: replace header or rows, add rows, set single cells (`{row, column, text}`, row 0 = header, column by number or name), realign, or delete it. |
 | `move_page` | `page_id`, `new_parent_id?` (`null`), `after_page_id?` | Reparent (omit/`null` for top level) and/or reorder a page right after a sibling. Rejects cycles. |
 | `delete_page` | `page_id`, `permanent?` (`false`) | Move a page to Trash, or permanently purge the page and its subtree when `permanent=true`. |
 | `restore_page` | `page_id` | Restore a trashed page from Trash. |
 | `list_recent` | `limit?` (`10`) | List the most recently updated active pages. |
 | `find_related` | `page_id`, `limit?` (`5`) | Find semantically similar pages using pgvector embeddings. |
 | `ask_notes` | `question`, `page_id?` | Server-side RAG answer grounded in your notes (or scoped to `page_id`'s subtree) with `[n]` citations. |
+| `upload_file` | `filename`, `content_base64`, `page_id?` | Upload an image or PDF (max 25 MB). Returns the `nsfile://` Markdown to insert; with `page_id`, also appends it to that page. |
+| `import_text` | `file_id?` \| `content_base64?`, `page_id?`, `under_heading?` | Extract the text of an image or PDF (PDF text layer, OCR for scans and images). Returns the text, or appends it to `page_id`. |
+| `get_note_taste` | none | Read the user's note-taking taste (structure, formatting, tone, thought process). Read it before writing notes. |
+| `update_note_taste` | `taste` | Replace the note-taking taste. Only when the user asks. |
 
 ---
 

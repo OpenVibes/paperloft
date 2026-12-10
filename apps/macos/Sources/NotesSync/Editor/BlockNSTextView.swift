@@ -220,6 +220,52 @@ final class BlockNSTextView: NSTextView {
     @objc func toggleStrike(_ sender: Any?) { toggle(.strike) }
     @objc func toggleLink(_ sender: Any?) { toggle(.link) }
 
+    @objc func toggleHighlight(_ sender: Any?) {
+        guard !isTitle, blockKind.hasInlineMarkdown, isEditable else { NSSound.beep(); return }
+        applyEdit(InlineFormat.toggleHighlight(in: string, selection: selectedRange()))
+    }
+
+    func applyColor(_ color: NoteColor?, background: Bool) {
+        guard !isTitle, blockKind.hasInlineMarkdown, isEditable else { NSSound.beep(); return }
+        applyEdit(InlineFormat.setColor(color, background: background, in: string, selection: selectedRange()))
+    }
+
+    /// ⌘K and the format bar's link button: asks for the address (prefilled from the clipboard), or
+    /// removes the link the selection is in.
+    @objc func promptLink(_ sender: Any?) {
+        guard !isTitle, blockKind.hasInlineMarkdown, isEditable else { NSSound.beep(); return }
+        let sel = selectedRange()
+        let inLink = InlineMarkdown.spans(in: string).contains { span in
+            guard case .link = span.kind else { return false }
+            return sel.location >= span.range.location && NSMaxRange(sel) <= NSMaxRange(span.range)
+        }
+        if inLink { toggle(.link); return }
+        let alert = NSAlert()
+        alert.messageText = "Add link"
+        alert.informativeText = "Paste a web address. To link another page, use / then Link to page."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = "https://"
+        if let s = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           s.hasPrefix("http://") || s.hasPrefix("https://"), !s.contains(" ") { field.stringValue = s }
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Add link")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var url = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !url.isEmpty else { return }
+        if !url.contains("://"), !url.hasPrefix("mailto:") { url = "https://" + url }
+        window?.makeFirstResponder(self)
+        setSelectedRange(sel)
+        applyEdit(InlineFormat.toggle(.link, in: string, selection: sel, linkURL: url))
+    }
+
+    /// Screen rectangle of the selected text (the format bar sits above it).
+    func selectionScreenRect() -> NSRect {
+        var actual = NSRange()
+        return firstRect(forCharacterRange: selectedRange(), actualRange: &actual)
+    }
+
     private func toggle(_ style: InlineStyle) {
         guard !isTitle, blockKind.hasInlineMarkdown, isEditable else { NSSound.beep(); return }
         var url: String?

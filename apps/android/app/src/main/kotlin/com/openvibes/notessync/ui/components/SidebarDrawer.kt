@@ -148,7 +148,7 @@ fun SidebarDrawerContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "NotesSync AI",
+                        text = "Paperloft",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )

@@ -33,7 +33,29 @@ data class SettingsUiState(
     val newlyCreatedSecretToken: String? = null,
     val isCreatingToken: Boolean = false,
     val isLoggingOut: Boolean = false,
+    // Note-taking taste (CONTRACT §4): read by the in-app AI and every MCP client before writing.
+    val tasteDraft: String = "",
+    val tasteSaved: String = "",
+    val tasteLoaded: Boolean = false,
+    val tasteSaving: Boolean = false,
+    val tasteMessage: String? = null,
 )
+
+const val MAX_TASTE_CHARS = 20_000
+
+val TASTE_STARTER = """
+## How I structure notes
+- 
+
+## Formatting I like
+- 
+
+## Tone and wording
+- 
+
+## How I think
+- 
+""".trimIndent()
 
 class SettingsViewModel(
     private val container: AppContainer,
@@ -71,6 +93,45 @@ class SettingsViewModel(
             }
         }
         loadTokens()
+        loadTaste()
+    }
+
+    fun loadTaste() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(tasteMessage = null) }
+            try {
+                val t = container.apiClient.getNoteTaste().taste.removeSuffix("\n")
+                _uiState.update { it.copy(tasteDraft = t, tasteSaved = t, tasteLoaded = true) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _uiState.update { it.copy(tasteMessage = tasteError(e, "load")) }
+            }
+        }
+    }
+
+    fun onTasteDraftChange(value: String) = _uiState.update { it.copy(tasteDraft = value, tasteMessage = null) }
+
+    fun revertTaste() = _uiState.update { it.copy(tasteDraft = it.tasteSaved, tasteMessage = null) }
+
+    fun saveTaste() {
+        val draft = _uiState.value.tasteDraft
+        if (draft.length > MAX_TASTE_CHARS) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(tasteSaving = true, tasteMessage = null) }
+            try {
+                val t = container.apiClient.setNoteTaste(draft).taste.removeSuffix("\n")
+                _uiState.update { it.copy(tasteSaving = false, tasteSaved = t, tasteDraft = t, tasteMessage = "Saved") }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _uiState.update { it.copy(tasteSaving = false, tasteMessage = tasteError(e, "save")) }
+            }
+        }
+    }
+
+    private fun tasteError(e: Exception, verb: String): String = when (e) {
+        is ApiException.NetworkError -> "Could not $verb: your server is not reachable."
+        is ApiException.Unauthorized -> "Could not $verb: sign in again."
+        else -> "Could not $verb: ${e.message ?: "unknown error"}"
     }
 
     fun onServerUrlDraftChange(value: String) {

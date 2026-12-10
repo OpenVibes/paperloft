@@ -178,6 +178,54 @@ public actor APIClient: SyncAPI {
         try await get("ai/status", as: AIStatus.self, timeout: 10)
     }
 
+    // MARK: Note-taking taste
+
+    public func noteTaste() async throws -> NoteTaste {
+        try await get("me/taste", as: NoteTaste.self, timeout: 15)
+    }
+
+    public func setNoteTaste(_ taste: String) async throws -> NoteTaste {
+        struct Body: Encodable { var taste: String }
+        let data = try await perform("PUT", "me/taste", body: try encoder.encode(Body(taste: taste)), timeout: 20)
+        return try decode(NoteTaste.self, data)
+    }
+
+    // MARK: Files and text import (CONTRACT §6.6)
+
+    /// Upload an image or PDF; the result's `markdown` shows it in a page.
+    public func uploadFile(_ data: Data, filename: String, mimeType: String) async throws -> UploadedFile {
+        struct R: Decodable { var file: UploadedFile }
+        let (body, type) = APIClient.multipart(fields: [:], file: (data, filename, mimeType))
+        let raw = try await perform("POST", "files", body: body, timeout: 180, contentType: type)
+        return try decode(R.self, raw).file
+    }
+
+    /// The text of an image or PDF (PDF text layer, else OCR). Nothing is stored on the server.
+    public func importText(_ data: Data, filename: String, mimeType: String) async throws -> TextImport {
+        let (body, type) = APIClient.multipart(fields: [:], file: (data, filename, mimeType))
+        let raw = try await perform("POST", "import/text", body: body, timeout: 600, contentType: type)
+        return try decode(TextImport.self, raw)
+    }
+
+    /// The bytes of an uploaded file.
+    public func fileData(id: String) async throws -> Data {
+        try await perform("GET", "files/\(id)", timeout: 120, accept: "*/*")
+    }
+
+    static func multipart(fields: [String: String], file: (Data, String, String)) -> (Data, String) {
+        let boundary = "NotesSync-\(UUID().uuidString)"
+        var body = Data()
+        func add(_ s: String) { body.append(Data(s.utf8)) }
+        for (k, v) in fields {
+            add("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n")
+        }
+        let safeName = file.1.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\nContent-Type: \(file.2)\r\n\r\n")
+        body.append(file.0)
+        add("\r\n--\(boundary)--\r\n")
+        return (body, "multipart/form-data; boundary=\(boundary)")
+    }
+
     // MARK: Plumbing
 
     private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type, timeout: TimeInterval = 25) async throws -> T {
@@ -199,7 +247,8 @@ public actor APIClient: SyncAPI {
         }
     }
 
-    private func makeRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?, auth: Bool, timeout: TimeInterval) throws -> URLRequest {
+    private func makeRequest(_ method: String, _ path: String, query: [URLQueryItem], body: Data?, auth: Bool, timeout: TimeInterval,
+                             contentType: String = "application/json", accept: String = "application/json") throws -> URLRequest {
         guard var comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { throw APIError.badURL }
         comps.path = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let prefix = comps.path.isEmpty ? "" : "/" + comps.path
@@ -208,10 +257,10 @@ public actor APIClient: SyncAPI {
         guard let url = comps.url else { throw APIError.badURL }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = method
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(accept, forHTTPHeaderField: "Accept")
         if let body {
             req.httpBody = body
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
         if auth {
             guard let t = tokens.load() else { throw APIError.notLoggedIn }
@@ -220,10 +269,11 @@ public actor APIClient: SyncAPI {
         return req
     }
 
-    private func perform(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, auth: Bool = true, timeout: TimeInterval = 25, allowRefresh: Bool = true) async throws -> Data {
+    private func perform(_ method: String, _ path: String, query: [URLQueryItem] = [], body: Data? = nil, auth: Bool = true, timeout: TimeInterval = 25, allowRefresh: Bool = true,
+                         contentType: String = "application/json", accept: String = "application/json") async throws -> Data {
         var refreshed = false
         while true {
-            let req = try makeRequest(method, path, query: query, body: body, auth: auth, timeout: timeout)
+            let req = try makeRequest(method, path, query: query, body: body, auth: auth, timeout: timeout, contentType: contentType, accept: accept)
             let (data, response): (Data, URLResponse)
             do {
                 (data, response) = try await session.data(for: req)

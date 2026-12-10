@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "notessync-server"
-version = "0.1.0"
+version = "0.2.0"
 description = "NotesSync AI sync and AI backend server"
 requires-python = ">=3.13"
 dependencies = [
@@ -20,6 +20,9 @@ dependencies = [
   "pgvector>=0.3.6,<1.0.0",
   "httpx>=0.28.0,<1.0.0",
   "mcp>=1.26.0,<2.0.0",
+  "python-multipart>=0.0.18,<1.0.0",
+  "pillow>=11.0.0,<13.0.0",
+  "pypdfium2>=4.30.0,<6.0.0",
 ]
 
 [project.optional-dependencies]

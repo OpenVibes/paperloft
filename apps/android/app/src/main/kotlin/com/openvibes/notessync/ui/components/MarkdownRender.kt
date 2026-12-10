@@ -52,9 +52,13 @@ import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import java.net.URI
 import com.openvibes.notessync.markdown.CalloutType
+import androidx.compose.ui.graphics.luminance
 import com.openvibes.notessync.markdown.InlineMarkdownParser
+import com.openvibes.notessync.ui.theme.NoteColors
+import com.openvibes.notessync.data.files.FileLinks
 import com.openvibes.notessync.markdown.InlineNode
 import com.openvibes.notessync.markdown.MarkdownBlock
+import com.openvibes.notessync.markdown.MarkdownTable
 import com.openvibes.notessync.markdown.MarkdownParser
 
 @Composable
@@ -62,8 +66,12 @@ fun buildInlineMarkdownAnnotatedString(
     rawText: String,
     onOpenPage: (String) -> Unit,
     onCitationClick: ((Int) -> Unit)? = null,
+    onOpenFile: ((String) -> Unit)? = null,
 ): AnnotatedString {
     val uriHandler = LocalUriHandler.current
+    val fallbackOpener = rememberFileOpener()
+    val openFile = onOpenFile ?: fallbackOpener
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val linkColor = MaterialTheme.colorScheme.primary
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
     val codeFg = MaterialTheme.colorScheme.onSurface
@@ -86,6 +94,14 @@ fun buildInlineMarkdownAnnotatedString(
                     node.children.forEach(::appendNode)
                 }
                 is InlineNode.Strike -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
+                    node.children.forEach(::appendNode)
+                }
+                is InlineNode.Colored -> withStyle(
+                    SpanStyle(
+                        color = node.textColor?.let { NoteColors.text(it, dark) } ?: Color.Unspecified,
+                        background = node.background?.let { NoteColors.background(it, dark) } ?: Color.Unspecified,
+                    )
+                ) {
                     node.children.forEach(::appendNode)
                 }
                 is InlineNode.Code -> withStyle(
@@ -122,9 +138,14 @@ fun buildInlineMarkdownAnnotatedString(
                                 tag = node.url,
                                 styles = styles,
                                 linkInteractionListener = {
-                                    try {
-                                        uriHandler.openUri(node.url)
-                                    } catch (_: Exception) {
+                                    val fileId = FileLinks.fileId(node.url)
+                                    if (fileId != null) {
+                                        openFile(fileId)
+                                    } else {
+                                        try {
+                                            uriHandler.openUri(node.url)
+                                        } catch (_: Exception) {
+                                        }
                                     }
                                 },
                             )
@@ -436,7 +457,8 @@ fun RichMarkdownView(
                     )
                 }
                 is MarkdownBlock.Table -> {
-                    Surface(
+                    val parsed = MarkdownTable.parse(block.rawMarkdown)
+                    if (parsed != null) TableGrid(table = parsed, onOpenPage = onOpenPage, compact = true) else Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth(),

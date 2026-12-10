@@ -67,7 +67,10 @@ struct BlockRow: View {
     /// and the caret stays where it was.
     var body: some View {
         Group {
-            if block.kind == .divider {
+            if block.kind == .table, !editor.rawTables.contains(block.id), let table = MarkdownTable.parse(block.text) {
+                TableBlockView(editor: editor, block: block, table: table)
+                    .padding(.leading, indentWidth)
+            } else if block.kind == .divider {
                 Divider()
                     .padding(.vertical, 10)
                     .padding(.leading, indentWidth)
@@ -113,7 +116,15 @@ struct BlockRow: View {
             CodeLanguageField(language: language) { editor.setCodeLanguage(block.id, $0) }
         }
         if block.kind == .image {
-            ImagePreview(markdown: block.text)
+            BlockImage(markdown: block.text)
+        }
+        if block.kind == .table, editor.rawTables.contains(block.id) {
+            Button(MarkdownTable.parse(block.text) == nil ? "Not a table yet: add a | --- | row under the header" : "Show as table") {
+                editor.toggleRawTable(block.id)
+            }
+            .buttonStyle(.link)
+            .font(.system(size: 11.5))
+            .disabled(MarkdownTable.parse(block.text) == nil)
         }
     }
 
@@ -212,34 +223,5 @@ private struct CodeLanguageField: View {
             .frame(width: 110)
             .onAppear { text = language }
             .onChange(of: text) { _, new in if new != language { onChange(new.trimmingCharacters(in: .whitespaces)) } }
-    }
-}
-
-private struct ImagePreview: View {
-    let markdown: String
-
-    private var url: URL? {
-        guard let open = markdown.range(of: "]("), let close = markdown.lastIndex(of: ")") else { return nil }
-        let raw = String(markdown[open.upperBound..<close]).trimmingCharacters(in: .whitespaces)
-        guard raw.hasPrefix("http://") || raw.hasPrefix("https://") else { return nil }
-        return URL(string: raw)
-    }
-
-    var body: some View {
-        if let url {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFit().frame(maxHeight: 360).clipShape(RoundedRectangle(cornerRadius: 6))
-                case .failure:
-                    Label("Image could not be loaded", systemImage: "photo.badge.exclamationmark")
-                        .font(.caption).foregroundStyle(.secondary)
-                default:
-                    ProgressView().controlSize(.small).frame(height: 40)
-                }
-            }
-        } else {
-            Label("Image", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
-        }
     }
 }

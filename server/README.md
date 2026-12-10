@@ -1,6 +1,6 @@
-# NotesSync AI Sync Server
+# Paperloft Sync Server
 
-Backend sync and API server for NotesSync AI (Part 1: Auth, Sync, Pages REST, Health, Search/AI schema & stubs).
+Backend sync and API server for Paperloft (Part 1: Auth, Sync, Pages REST, Health, Search/AI schema & stubs).
 
 ## Stack
 

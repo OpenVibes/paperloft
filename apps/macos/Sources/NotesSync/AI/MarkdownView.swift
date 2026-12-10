@@ -68,7 +68,13 @@ struct MarkdownView: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: Theme.codeBackground)))
         case .divider:
             Divider()
-        case .image, .table:
+        case .table:
+            if let table = MarkdownTable.parse(b.text) {
+                ReadOnlyTable(table: table, fontSize: fontSize)
+            } else {
+                Text(b.text).font(.system(size: fontSize - 1.5, design: .monospaced)).foregroundStyle(.secondary)
+            }
+        case .image:
             Text(b.text).font(.system(size: fontSize - 1.5, design: .monospaced)).foregroundStyle(.secondary)
         case .paragraph:
             text(b.text)
@@ -95,5 +101,62 @@ struct MarkdownView: View {
             return a
         }
         return AttributedString(source)
+    }
+}
+
+/// A table in an AI answer or preview: same look as the editor's grid, not editable.
+struct ReadOnlyTable: View {
+    let table: MarkdownTable
+    var fontSize: CGFloat = 13.5
+    @State private var available: CGFloat = 0
+
+    var body: some View {
+        let w = TableBlockView.columnWidths(table, size: fontSize, padding: 8, min: 48, max: 260, available: available > 0 ? available - 2 : nil)
+        let scrolls = available <= 0 || w.reduce(0, +) > available - 2
+        return Group {
+            if scrolls {
+                ScrollView(.horizontal, showsIndicators: false) { grid(w) }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            } else {
+                grid(w)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { available = g.size.width }
+                .onChange(of: g.size.width) { _, v in available = v }
+        })
+    }
+
+    private func grid(_ w: [CGFloat]) -> some View {
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                GridRow { ForEach(0..<table.columnCount, id: \.self) { c in cell(-1, c, w[c]) } }
+                ForEach(table.rows.indices, id: \.self) { r in
+                    GridRow { ForEach(0..<table.columnCount, id: \.self) { c in cell(r, c, w[c]) } }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color(nsColor: Theme.hairline)))
+            .padding(1)
+    }
+
+    private func cell(_ r: Int, _ c: Int, _ width: CGFloat) -> some View {
+        let header = r < 0
+        let a = table.align[c]
+        return Text(MarkdownView.attributed(table.cell(r, c)))
+            .font(.system(size: fontSize, weight: header ? .semibold : .regular))
+            .multilineTextAlignment(TableBlockView.textAlign(a))
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: TableBlockView.frameAlign(a))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .frame(width: width)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(header ? Color(nsColor: Theme.codeBackground) : Color.clear)
+            .overlay(alignment: .trailing) { if c < table.columnCount - 1 { Rectangle().fill(Color(nsColor: Theme.hairline)).frame(width: 1) } }
+            .overlay(alignment: .bottom) { if r < table.rows.count - 1 { Rectangle().fill(Color(nsColor: Theme.hairline)).frame(height: 1) } }
     }
 }

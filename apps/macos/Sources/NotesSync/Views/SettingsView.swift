@@ -11,6 +11,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             general.tabItem { Label("General", systemImage: "gearshape") }
+            NoteTasteView().tabItem { Label("Note-taking taste", systemImage: "pencil.and.list.clipboard") }
             AIAccessView().tabItem { Label("AI access", systemImage: "key.horizontal") }
         }
         .frame(width: 600, height: 560)
@@ -62,7 +63,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Log out of NotesSync AI?", isPresented: Bindable(app).confirmLogout, titleVisibility: .visible) {
+        .confirmationDialog("Log out of Paperloft?", isPresented: Bindable(app).confirmLogout, titleVisibility: .visible) {
             Button("Log out and delete local notes", role: .destructive) { Task { await app.logout() } }
             Button("Cancel", role: .cancel) {}
         } message: {

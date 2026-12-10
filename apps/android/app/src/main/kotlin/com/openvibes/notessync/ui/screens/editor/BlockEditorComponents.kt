@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +25,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.outlined.FormatIndentIncrease
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BorderColor
+import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.FormatColorText
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Code
@@ -63,6 +69,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import com.openvibes.notessync.markdown.NoteColor
+import com.openvibes.notessync.ui.theme.NoteColors
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -85,6 +94,8 @@ import com.openvibes.notessync.data.local.PageEntity
 import com.openvibes.notessync.markdown.BlockTargetType
 import com.openvibes.notessync.markdown.CalloutType
 import com.openvibes.notessync.markdown.MarkdownBlock
+import com.openvibes.notessync.markdown.MarkdownTable
+import com.openvibes.notessync.ui.components.TableGrid
 import com.openvibes.notessync.markdown.editableText
 import com.openvibes.notessync.ui.components.PagePickerDialog
 import com.openvibes.notessync.ui.components.buildInlineMarkdownAnnotatedString
@@ -108,6 +119,7 @@ fun BlockRow(
     onUpdateCalloutType: (CalloutType) -> Unit,
     onEditImage: (alt: String, url: String) -> Unit,
     onDeleteBlock: () -> Unit,
+    onUpdateTable: (String) -> Unit = {},
 ) {
     when (block) {
         is MarkdownBlock.Divider -> {
@@ -337,7 +349,19 @@ fun BlockRow(
         }
 
         is MarkdownBlock.Table -> {
-            Surface(
+            var raw by remember(block.id) { mutableStateOf(false) }
+            val parsed = remember(block.rawMarkdown) { MarkdownTable.parse(block.rawMarkdown) }
+            if (parsed != null && !raw) {
+                TableGrid(
+                    table = parsed,
+                    onOpenPage = onOpenPage,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    editable = true,
+                    onChange = { onUpdateTable(it.serialize()) },
+                    onEditRaw = { raw = true },
+                    onDelete = onDeleteBlock,
+                )
+            } else Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
@@ -360,6 +384,10 @@ fun BlockRow(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Spacer(Modifier.weight(1f))
+                        if (parsed != null) {
+                            TextButton(onClick = { raw = false }) { Text("Show as table") }
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                     EditableBlockField(
@@ -866,7 +894,17 @@ fun SlashCommandMenu(
     onSelectAi: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onUploadFile: (() -> Unit)? = null,
+    onImportText: (() -> Unit)? = null,
 ) {
+    val fileActions = remember(query, onUploadFile, onImportText) {
+        val q = query.trim().lowercase()
+        listOfNotNull(
+            onUploadFile?.let { Triple("Image or PDF", "Upload a photo, screenshot or PDF", it) to listOf("image", "pdf", "upload", "file", "photo", "attach") },
+            onImportText?.let { Triple("Import text", "Read the text out of an image or PDF", it) to listOf("import", "text", "ocr", "scan", "pdf", "image") },
+        ).filter { (t, keys) -> q.isEmpty() || t.first.lowercase().contains(q) || keys.any { it.startsWith(q) || q.startsWith(it) } }
+            .map { it.first }
+    }
     val matches = remember(query) {
         val q = query.trim().lowercase()
         BlockTargetType.entries.filter {
@@ -916,6 +954,34 @@ fun SlashCommandMenu(
                     }
                 }
             }
+            items(fileActions, key = { "file-" + it.first }) { (title, subtitle, action) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = action)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.width(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 3.dp)) {
+                            Icon(
+                                if (title == "Import text") Icons.Outlined.DocumentScanner else Icons.Outlined.AttachFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             items(matches, key = { it.name }) { target ->
                 Row(
                     modifier = Modifier
@@ -947,7 +1013,7 @@ fun SlashCommandMenu(
                     }
                 }
             }
-            if (matches.isEmpty() && !showAi) {
+            if (matches.isEmpty() && fileActions.isEmpty() && !showAi) {
                 item {
                     Row(
                         modifier = Modifier
@@ -981,6 +1047,9 @@ fun FormattingToolbar(
     onAi: () -> Unit,
     onDismissKeyboard: () -> Unit,
     modifier: Modifier = Modifier,
+    onHighlight: (() -> Unit)? = null,
+    onColor: (() -> Unit)? = null,
+    onAttach: (() -> Unit)? = null,
 ) {
     Surface(
         tonalElevation = 2.dp,
@@ -1002,6 +1071,15 @@ fun FormattingToolbar(
                 IconButton(onClick = onCode) { Icon(Icons.Outlined.Code, contentDescription = "Inline code") }
                 IconButton(onClick = onStrike) { Icon(Icons.Outlined.FormatStrikethrough, contentDescription = "Strikethrough") }
                 IconButton(onClick = onLink) { Icon(Icons.Outlined.Link, contentDescription = "Insert link") }
+                if (onHighlight != null) {
+                    IconButton(onClick = onHighlight) { Icon(Icons.Outlined.BorderColor, contentDescription = "Highlight") }
+                }
+                if (onColor != null) {
+                    IconButton(onClick = onColor) { Icon(Icons.Outlined.FormatColorText, contentDescription = "Text and background color") }
+                }
+                if (onAttach != null) {
+                    IconButton(onClick = onAttach) { Icon(Icons.Outlined.AttachFile, contentDescription = "Add image or PDF") }
+                }
                 IconButton(onClick = onCheckbox) { Icon(Icons.Outlined.CheckBox, contentDescription = "To-do checkbox") }
                 IconButton(onClick = onIndent) {
                     Icon(Icons.AutoMirrored.Outlined.FormatIndentIncrease, contentDescription = "Indent")
@@ -1137,4 +1215,63 @@ fun ImageEditDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+
+/** Text color and background color swatches for the selection (CONTRACT §3: `[text]{.red .bg-yellow}`). */
+@Composable
+fun ColorPickerDialog(
+    onPick: (color: NoteColor?, background: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        title = { Text("Color") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Text", style = MaterialTheme.typography.labelLarge)
+                SwatchRow(dark = dark, background = false, onPick = { onPick(it, false) })
+                Text("Background", style = MaterialTheme.typography.labelLarge)
+                SwatchRow(dark = dark, background = true, onPick = { onPick(it, true) })
+                Text(
+                    "Select text first. The first swatch removes the color.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SwatchRow(dark: Boolean, background: Boolean, onPick: (NoteColor?) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        (listOf<NoteColor?>(null) + NoteColor.entries).forEach { c ->
+            val fill = when {
+                c == null -> MaterialTheme.colorScheme.surface
+                background -> NoteColors.background(c, dark)
+                else -> MaterialTheme.colorScheme.surface
+            }
+            val fg = if (c != null && !background) NoteColors.text(c, dark) else MaterialTheme.colorScheme.onSurface
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(fill)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                    .clickable { onPick(c) },
+            ) {
+                Text(
+                    if (c == null) "⌀" else "A",
+                    color = fg,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        }
+    }
 }

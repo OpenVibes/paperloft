@@ -16,7 +16,7 @@ async def test_health_ok(client: AsyncClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert body["version"] == "0.1.0"
+    assert body["version"] == "0.2.0"
     assert body["db"] is True
     assert isinstance(body["ollama"], bool)
     assert body["index_pending"] == 0
@@ -66,7 +66,7 @@ async def test_health_alias_unreachable_ollama_and_pending_count(
         body = resp.json()
         assert body == {
             "status": "ok",
-            "version": "0.1.0",
+            "version": "0.2.0",
             "db": True,
             "ollama": False,
             "index_pending": 1,

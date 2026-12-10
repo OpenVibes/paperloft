@@ -21,6 +21,7 @@ enum class BlockTargetType(
     CODE("Code", "Monospace code snippet", "```"),
     DIVIDER("Divider", "Visual horizontal separator", "---"),
     IMAGE("Image", "Embed an image by URL", "![]()"),
+    TABLE("Table", "Rows and columns", "|"),
 }
 
 data class EditorEditResult(
@@ -413,6 +414,15 @@ object BlockEditorOperations {
                 val next = MarkdownBlock.Paragraph(text = "")
                 mutable.add(index + 1, next)
                 return EditorEditResult(renumberListItems(mutable), next.id, 0)
+            }
+            BlockTargetType.TABLE -> {
+                // "/table" typed after some words: they become the first header cell.
+                val words = keptText.trim()
+                val table = MarkdownTable.parse(keptText)
+                    ?: MarkdownTable.blank().let { if (words.isEmpty()) it else it.withCell(-1, 0, words) }
+                mutable[index] = MarkdownBlock.Table(id = current.id, rawMarkdown = table.serialize())
+                if (index == mutable.lastIndex) mutable.add(MarkdownBlock.Paragraph(text = ""))
+                return EditorEditResult(renumberListItems(mutable), current.id, 0)
             }
             BlockTargetType.IMAGE -> {
                 mutable[index] = MarkdownBlock.Image(id = current.id, alt = imageAlt, url = imageUrl)

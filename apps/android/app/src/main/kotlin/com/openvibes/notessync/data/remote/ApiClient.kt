@@ -12,6 +12,7 @@ import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -217,6 +218,63 @@ class ApiClient(
         }
     }
 
+    // ---- Note-taking taste (CONTRACT §4)
+
+    suspend fun getNoteTaste(): NoteTaste {
+        val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "me", "taste")
+        return executeAuthenticated("GET", url, body = null) { json.decodeFromString(it) }
+    }
+
+    suspend fun setNoteTaste(taste: String): NoteTaste {
+        val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "me", "taste")
+        val payload = json.encodeToString(NoteTasteRequest(taste))
+        return executeAuthenticated("PUT", url, payload.toRequestBody(mediaTypeJson)) { json.decodeFromString(it) }
+    }
+
+    // ---- Files and text import (CONTRACT §6.6)
+
+    private fun filePart(bytes: ByteArray, filename: String, mimeType: String): RequestBody =
+        MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", filename, bytes.toRequestBody(mimeType.toMediaType()))
+            .build()
+
+    suspend fun uploadFile(bytes: ByteArray, filename: String, mimeType: String): UploadedFile {
+        val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "files")
+        return executeAuthenticated("POST", url, filePart(bytes, filename, mimeType), client = slowClient) {
+            json.decodeFromString<FileUploadResponse>(it).file
+        }
+    }
+
+    suspend fun importText(bytes: ByteArray, filename: String, mimeType: String): TextImportResponse {
+        val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "import", "text")
+        return executeAuthenticated("POST", url, filePart(bytes, filename, mimeType), client = slowClient) {
+            json.decodeFromString(it)
+        }
+    }
+
+    /** The bytes of an uploaded file (refreshes the access token once if it has expired). */
+    suspend fun fileBytes(id: String): ByteArray {
+        val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "files", id)
+        fun request(token: String) = Request.Builder().url(url).get().header("Authorization", "Bearer $token").build()
+        var token = sessionAccessor.getAccessToken()?.takeIf { it.isNotBlank() } ?: tryRefreshToken(null)
+        var resp = awaitCall(request(token), slowClient)
+        if (resp.code == 401) {
+            resp.close()
+            token = tryRefreshToken(token)
+            resp = awaitCall(request(token), slowClient)
+        }
+        resp.use { r ->
+            if (r.isSuccessful) return r.body?.bytes() ?: ByteArray(0)
+            val err = parseErrorBody(r.body?.string().orEmpty())
+            throw ApiException.HttpError(r.code, err?.code ?: "http_${r.code}", err?.message ?: "Could not load the file (${r.code}).")
+        }
+    }
+
+    private val slowClient: OkHttpClient by lazy {
+        httpClient.newBuilder().readTimeout(10, TimeUnit.MINUTES).writeTimeout(5, TimeUnit.MINUTES).build()
+    }
+
     private fun buildUrlBuilder(baseUrl: String, vararg segments: String): HttpUrl.Builder {
         val normalized = baseUrl.trim().trimEnd('/')
         val parsed = try {
@@ -253,6 +311,7 @@ class ApiClient(
         method: String,
         url: HttpUrl,
         body: RequestBody?,
+        client: OkHttpClient = httpClient,
         parser: (String) -> T,
     ): T {
         val token = sessionAccessor.getAccessToken()
@@ -265,7 +324,7 @@ class ApiClient(
                 .header("Accept", "application/json")
                 .header("Authorization", "Bearer $refreshed")
                 .build()
-            return handleResponse(awaitCall(retryReq), parser)
+            return handleResponse(awaitCall(retryReq, client), parser)
         }
 
         val firstReq = Request.Builder()
@@ -275,7 +334,7 @@ class ApiClient(
             .header("Authorization", "Bearer $token")
             .build()
 
-        val firstResp = awaitCall(firstReq)
+        val firstResp = awaitCall(firstReq, client)
         val firstCode = firstResp.code
         val firstBodyStr = firstResp.use { it.body?.string().orEmpty() }
 
@@ -292,7 +351,7 @@ class ApiClient(
                 .header("Accept", "application/json")
                 .header("Authorization", "Bearer $newAccessToken")
                 .build()
-            val retryResp = awaitCall(retryReq)
+            val retryResp = awaitCall(retryReq, client)
             return handleResponse(retryResp, parser, markUnauthorizedAsExpired = true)
         }
 
@@ -392,9 +451,9 @@ class ApiClient(
         }
     }
 
-    private suspend fun awaitCall(request: Request): Response =
+    private suspend fun awaitCall(request: Request, client: OkHttpClient = httpClient): Response =
         suspendCancellableCoroutine { cont: CancellableContinuation<Response> ->
-            val call = httpClient.newCall(request)
+            val call = client.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {

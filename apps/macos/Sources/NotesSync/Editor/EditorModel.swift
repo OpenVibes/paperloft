@@ -60,10 +60,14 @@ final class EditorModel {
     @ObservationIgnored var onAskAI: (() -> Void)?
     @ObservationIgnored var onAIAction: ((TransformAction) -> Void)?
     @ObservationIgnored var onPickPage: ((@escaping @MainActor (LocalPage) -> Void) -> Void)?
+    /// Slash "Image or PDF" / "Import text": the block id is where the result goes.
+    @ObservationIgnored var onUploadFile: ((UUID?) -> Void)?
+    @ObservationIgnored var onImportText: ((UUID?) -> Void)?
     @ObservationIgnored private var lastSaved = ""
     @ObservationIgnored private var views: [UUID: WeakTextView] = [:]
     @ObservationIgnored private var titleView: WeakTextView?
     @ObservationIgnored let slashPanel = SlashPanelController()
+    @ObservationIgnored let formatBar = FormatBarController()
 
     struct WeakTextView { weak var view: BlockNSTextView? }
 
@@ -71,10 +75,12 @@ final class EditorModel {
 
     func load(pageID id: String?) {
         slashCancel()
+        formatBar.hide()
         undoManager.removeAllActions()
         selection = nil
         pendingFocus = nil
         typeAhead.removeAll()
+        lastFocusedBlockID = nil
         pageID = id
         guard let id, let lp = store?.page(id: id) else {
             blocks = []
@@ -143,13 +149,14 @@ final class EditorModel {
     func view(for id: UUID?) -> BlockNSTextView? { id.map { views[$0]?.view } ?? titleView?.view }
 
     func didFocus(_ id: UUID?) {
-        if let id { focusedBlockID = id; titleFocused = false } else { titleFocused = true; focusedBlockID = nil }
+        if let id { focusedBlockID = id; lastFocusedBlockID = id; titleFocused = false } else { titleFocused = true; focusedBlockID = nil }
     }
 
     func didBlur(_ id: UUID?) {
         if id == nil { titleFocused = false }
         if id != nil, focusedBlockID == id { focusedBlockID = nil }
         if slash?.blockID == id { slashCancel() }
+        if formatBar.target?.blockID == id { formatBar.hide() }
     }
 
     // MARK: Text edits coming from the text views
@@ -171,6 +178,12 @@ final class EditorModel {
             selection = TextSelection(blockID: blockID, range: range, text: text)
         } else if selection != nil {
             selection = nil
+        }
+        if let blockID, range.length > 0, !readOnly, let i = index(of: blockID), blocks[i].kind.hasInlineMarkdown,
+           let view = views[blockID]?.view, slash == nil {
+            formatBar.show(for: view)
+        } else {
+            formatBar.hide()
         }
         if let blockID, slash?.blockID == blockID, let view = views[blockID]?.view {
             updateSlash(blockID: blockID, selection: view.selectedRange())
@@ -298,6 +311,46 @@ final class EditorModel {
         guard let i = index(of: id), case .code = blocks[i].kind else { return }
         blocks[i].kind = .code(language: language)
         save()
+    }
+
+    // MARK: Tables
+
+    /// Tables the user switched to raw Markdown ("Edit as Markdown"). Session-only.
+    var rawTables: Set<UUID> = []
+    /// The table cell to start editing (row -1 = header), e.g. right after inserting a table.
+    var tableEditTarget: TableCellTarget?
+
+    func setTable(_ id: UUID, _ table: MarkdownTable, undoName: String) {
+        guard let i = index(of: id), blocks[i].kind == .table, !readOnly else { return }
+        let text = table.serialize()
+        guard text != blocks[i].text else { return }
+        let before = blocks
+        blocks[i].text = text
+        registerUndo(undoName, before: before)
+        save()
+    }
+
+    func toggleRawTable(_ id: UUID) {
+        if rawTables.contains(id) {
+            rawTables.remove(id)
+        } else {
+            rawTables.insert(id)
+            requestFocus(FocusTarget(blockID: id, caret: .start))
+        }
+    }
+
+    /// A paragraph after the table to type into (Return or ↓ out of the last row).
+    func leaveTable(_ id: UUID) {
+        guard let i = index(of: id) else { return }
+        if blocks.indices.contains(i + 1), blocks[i + 1].takesCaret {
+            requestFocus(FocusTarget(blockID: blocks[i + 1].id, caret: .start))
+        } else if !readOnly {
+            let before = blocks
+            blocks.insert(Block(), at: i + 1)
+            registerUndo("New block", before: before)
+            requestFocus(FocusTarget(blockID: blocks[i + 1].id, caret: .start))
+            save()
+        }
     }
 
     func deleteBlock(_ id: UUID) {
@@ -483,7 +536,12 @@ final class EditorModel {
             let caret = BlockOps.convert(&blocks, index: i, to: kind)
             BlockOps.ensureTrailingParagraph(&blocks)
             registerUndo("Turn into \(item.title)", before: before)
-            focus(caret)
+            if kind == .table, blocks[i].kind == .table, !blocks[i].takesCaret {
+                tableEditTarget = TableCellTarget(blockID: blocks[i].id, row: -1, col: 0)
+                if let v = views[blocks[i].id]?.view { v.window?.makeFirstResponder(nil) }
+            } else {
+                focus(caret)
+            }
         case .askAI:
             registerUndo("Slash", before: before)
             focus(EditorCaret(index: i, offset: 0))
@@ -497,15 +555,27 @@ final class EditorModel {
             focus(EditorCaret(index: i, offset: 0))
             let id = blocks[i].id
             onPickPage? { [weak self] page in self?.insertPageLink(into: id, page: page) }
+        case .uploadFile:
+            registerUndo("Slash", before: before)
+            focus(EditorCaret(index: i, offset: 0))
+            onUploadFile?(blocks[i].id)
+        case .importText:
+            registerUndo("Slash", before: before)
+            focus(EditorCaret(index: i, offset: 0))
+            onImportText?(blocks[i].id)
         }
         save()
     }
 
     // MARK: Inline helpers
 
+    @ObservationIgnored var onOpenFile: ((String) -> Void)?
+
     func openLink(_ url: String) {
         if let id = InlineMarkdown.pageID(fromURL: url) {
             onOpenPage?(id)
+        } else if let fid = FileLink.fileID(fromURL: url) {
+            onOpenFile?(fid)
         } else if let u = URL(string: url) {
             NSWorkspace.shared.open(u)
         }
@@ -577,6 +647,32 @@ final class EditorModel {
         save()
     }
 
+    /// Insert Markdown blocks after `blockID` (taking its place when it is an empty paragraph), or
+    /// at the end of the page when the block is gone or nil. Used for uploads and text imports.
+    func insertBlocks(_ markdown: String, at blockID: UUID?, undoName: String) {
+        guard !readOnly, !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let before = blocks
+        if blocks.isEmpty { blocks = [Block()] }
+        let caret: EditorCaret
+        if let id = blockID, let i = index(of: id) {
+            caret = BlockOps.insertMarkdown(&blocks, after: i, markdown: markdown, replacing: blocks[i].isEmptyParagraph)
+        } else {
+            let last = blocks.lastIndex { !$0.isEmptyParagraph }
+            if let last {
+                caret = BlockOps.insertMarkdown(&blocks, after: last, markdown: markdown)
+            } else {
+                caret = BlockOps.insertMarkdown(&blocks, after: 0, markdown: markdown, replacing: true)
+            }
+        }
+        registerUndo(undoName, before: before)
+        focus(caret)
+        save()
+    }
+
+    /// The block the caret is in or was last in (where an inserted file goes).
+    @ObservationIgnored private(set) var lastFocusedBlockID: UUID?
+    var caretBlockID: UUID? { focusedBlockID ?? lastFocusedBlockID }
+
     // MARK: AI integration
 
     /// Plain Markdown of the whole page, or of the selection when there is one.
@@ -626,4 +722,11 @@ final class EditorModel {
         focus(caret)
         save()
     }
+}
+
+struct TableCellTarget: Equatable {
+    var blockID: UUID
+    var row: Int
+    var col: Int
+    var token = UUID()
 }

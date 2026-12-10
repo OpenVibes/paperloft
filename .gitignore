@@ -29,3 +29,7 @@ apps/android/dist/
 .env
 .env.*
 !.env.example
+
+# Generated
+apps/android/markdown/build/
+apps/macos/AppIcon.iconset/

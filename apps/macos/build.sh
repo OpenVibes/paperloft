@@ -1,34 +1,34 @@
 #!/bin/sh
-# Builds "NotesSync AI.app" and a DMG into dist/. Needs Xcode's Swift toolchain; the icon step (first
-# run only, then cached in AppIcon.icns) needs Pillow: pip3 install pillow
+# Builds "Paperloft.app" and a DMG into dist/. Needs Xcode's Swift toolchain; the icon step (first
+# run only, then cached in AppIcon.icns; delete it after changing brand/make-brand.py) needs Pillow: pip3 install pillow
 set -e
 cd "$(dirname "$0")"
-VERSION=0.1.0
-BUILD=1
-APP="dist/NotesSync AI.app"
-DMG="dist/NotesSync-AI-$VERSION.dmg"
+VERSION=0.2.0
+BUILD=2
+APP="dist/Paperloft.app"
+DMG="dist/Paperloft-$VERSION.dmg"
 
 swift build -c release
 
 if [ ! -f AppIcon.icns ]; then
-  python3 make-icon.py
+  python3 ../../brand/make-brand.py
   iconutil -c icns AppIcon.iconset -o AppIcon.icns
-  rm -rf AppIcon.iconset icon-preview.png
+  rm -rf AppIcon.iconset
 fi
 
 rm -rf dist
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/NotesSync "$APP/Contents/MacOS/NotesSync"
+cp .build/release/NotesSync "$APP/Contents/MacOS/Paperloft"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>NotesSync AI</string>
-  <key>CFBundleDisplayName</key><string>NotesSync AI</string>
-  <key>CFBundleIdentifier</key><string>com.openvibes.notessync</string>
-  <key>CFBundleExecutable</key><string>NotesSync</string>
+  <key>CFBundleName</key><string>Paperloft</string>
+  <key>CFBundleDisplayName</key><string>Paperloft</string>
+  <key>CFBundleIdentifier</key><string>com.openvibes.paperloft</string>
+  <key>CFBundleExecutable</key><string>Paperloft</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
@@ -54,6 +54,6 @@ codesign --verify --verbose=1 "$APP"
 STAGE=$(mktemp -d)
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "NotesSync AI" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+hdiutil create -volname "Paperloft" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 rm -rf "$STAGE"
 ls -lh dist

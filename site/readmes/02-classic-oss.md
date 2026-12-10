@@ -1,11 +1,11 @@
 <div align="center">
 
-# NotesSync AI
+# Paperloft
 
 **A self-hosted, offline-first, Notion-style notes workspace with hybrid search, local AI, native macOS & Android apps, and a built-in MCP server.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Release v0.1.0](https://img.shields.io/badge/Release-v0.1.0-blue.svg)](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0)
+[![Release v0.1.0](https://img.shields.io/badge/Release-v0.1.0-blue.svg)](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0)
 ![macOS 14+ Apple Silicon](https://img.shields.io/badge/macOS-14%2B_Apple_Silicon-000000?logo=apple&logoColor=white)
 ![Android 10+](https://img.shields.io/badge/Android-10%2B-3DDC84?logo=android&logoColor=white)
 ![FastAPI Python 3.13](https://img.shields.io/badge/FastAPI-Python_3.13-009688?logo=fastapi&logoColor=white)
@@ -19,7 +19,7 @@
 
 ---
 
-NotesSync AI brings together a FastAPI + PostgreSQL/pgvector sync backend, native macOS (SwiftUI) and Android (Jetpack Compose) clients, local LLM inference through [Ollama](https://ollama.com), and a Streamable HTTP [Model Context Protocol (MCP)](docs/MCP.md) endpoint. Every component is implemented against a single shared specification in [`docs/CONTRACT.md`](docs/CONTRACT.md).
+Paperloft brings together a FastAPI + PostgreSQL/pgvector sync backend, native macOS (SwiftUI) and Android (Jetpack Compose) clients, local LLM inference through [Ollama](https://ollama.com), and a Streamable HTTP [Model Context Protocol (MCP)](docs/MCP.md) endpoint. Every component is implemented against a single shared specification in [`docs/CONTRACT.md`](docs/CONTRACT.md).
 
 ## Table of Contents
 
@@ -77,24 +77,24 @@ NotesSync AI brings together a FastAPI + PostgreSQL/pgvector sync backend, nativ
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/mac-page.png" alt="NotesSync AI block editor and sidebar page tree" width="100%">
+      <img src="docs/images/mac-page.png" alt="Paperloft block editor and sidebar page tree" width="100%">
       <br>
       <sub><b>Block Editor &amp; Page Tree</b> — Sidebar navigation with Favorites, nested pages, conflict badges, inline formatting, to-do lists, quotes, and callouts.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/mac-ai.png" alt="NotesSync AI Ask AI panel with cited sources" width="100%">
+      <img src="docs/images/mac-ai.png" alt="Paperloft Ask AI panel with cited sources" width="100%">
       <br>
       <sub><b>Ask AI Panel</b> — Query the current page or all notes with numbered <code>[1]</code>/<code>[2]</code> source citations, copy/insert actions, and Related Pages.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/mac-switcher.png" alt="NotesSync AI Cmd+K quick switcher" width="100%">
+      <img src="docs/images/mac-switcher.png" alt="Paperloft Cmd+K quick switcher" width="100%">
       <br>
       <sub><b>Quick Switcher (⌘K)</b> — Instant keyboard-driven navigation and hybrid/FTS5 search across pages and parent breadcrumbs.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/images/mac-trash.png" alt="NotesSync AI Trash view" width="100%">
+      <img src="docs/images/mac-trash.png" alt="Paperloft Trash view" width="100%">
       <br>
       <sub><b>Trash &amp; Recovery</b> — Restore trashed pages (along with their sub-pages) or permanently purge them across synced devices.</sub>
     </td>
@@ -111,7 +111,7 @@ flowchart LR
     Android["Android App (Compose + Room FTS4)"]
     MCPClient["MCP Clients (Claude Code / Desktop)"]
 
-    subgraph Server["Self-Hosted NotesSync Server (Port 8800)"]
+    subgraph Server["Self-Hosted Paperloft Server (Port 8800)"]
         API["FastAPI + Sync & AI Routers (/api/v1)"]
         MCP["Built-in MCP Server (/mcp)"]
         Worker["Background Indexer (~2s debounce)"]
@@ -142,7 +142,7 @@ flowchart LR
 
 ## Installation
 
-Pre-built binaries for macOS and Android are available on the [v0.1.0 Release page](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0).
+Pre-built binaries for macOS and Android are available on the [v0.1.0 Release page](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0).
 
 ### Server (Docker Compose)
 
@@ -160,8 +160,8 @@ ollama pull qwen2.5:7b
 1. Clone the repository and configure `server/.env` (set a strong `POSTGRES_PASSWORD` and generate `JWT_SECRET` with `openssl rand -hex 32`):
 
 ```bash
-git clone https://github.com/OpenVibes/notessync-ai.git
-cd notessync-ai
+git clone https://github.com/OpenVibes/paperloft.git
+cd paperloft
 cd server && cp .env.example .env && docker compose up -d --build
 ```
 
@@ -203,10 +203,10 @@ docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB
 ### macOS App
 
 - **Requirements:** macOS 14 or later on Apple silicon.
-- **Download:** Grab `NotesSync-AI-0.1.0.dmg` from [Release v0.1.0](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0).
-- **Install:** Open the DMG and drag **NotesSync AI** to **Applications**.
-- **First Launch:** Because the v0.1.0 DMG is ad-hoc signed and not notarized, right-click **NotesSync AI.app** and choose **Open** on first launch (or run `xattr -dr com.apple.quarantine "/Applications/NotesSync AI.app"`).
-- **Connect:** Enter your server URL (for example `http://my-server:8800`) and create an account or log in. Local notes are stored in `~/Library/Application Support/NotesSync AI/notes.sqlite` and tokens are stored in the login Keychain (`com.openvibes.notessync`).
+- **Download:** Grab `Paperloft-AI-0.1.0.dmg` from [Release v0.1.0](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0).
+- **Install:** Open the DMG and drag **Paperloft** to **Applications**.
+- **First Launch:** Because the v0.1.0 DMG is ad-hoc signed and not notarized, right-click **Paperloft.app** and choose **Open** on first launch (or run `xattr -dr com.apple.quarantine "/Applications/Paperloft.app"`).
+- **Connect:** Enter your server URL (for example `http://my-server:8800`) and create an account or log in. Local notes are stored in `~/Library/Application Support/Paperloft/notes.sqlite` and tokens are stored in the login Keychain (`com.openvibes.notessync`).
 
 <details>
 <summary>macOS Keyboard Shortcuts</summary>
@@ -230,7 +230,7 @@ docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB
 ### Android App
 
 - **Requirements:** Android 10 or later (API level 29+).
-- **Download:** Grab `NotesSync-AI-0.1.0.apk` from [Release v0.1.0](https://github.com/OpenVibes/notessync-ai/releases/tag/v0.1.0).
+- **Download:** Grab `Paperloft-AI-0.1.0.apk` from [Release v0.1.0](https://github.com/OpenVibes/paperloft/releases/tag/v0.1.0).
 - **Install:** Open the APK on your device and allow installation from that source when prompted.
 - **Connect:** Enter your server URL (for example `http://my-server:8800`) and create an account or log in. Notes are cached locally in Room (`notessync.db`) and tokens are encrypted using the Android Keystore (`AES/GCM/NoPadding`).
 
@@ -290,7 +290,7 @@ docker compose exec api python -m app.cli reindex [--all]
 
 ## MCP Setup
 
-NotesSync AI mounts an MCP server at `/mcp` over **Streamable HTTP**. Any write through MCP creates a `page_revisions` record (`source = "mcp"`), increments `rev` and `seq`, triggers background indexing, and syncs automatically to macOS and Android.
+Paperloft mounts an MCP server at `/mcp` over **Streamable HTTP**. Any write through MCP creates a `page_revisions` record (`source = "mcp"`), increments `rev` and `seq`, triggers background indexing, and syncs automatically to macOS and Android.
 
 ### 1. Create a Personal API Token
 
@@ -361,8 +361,8 @@ See [`docs/MCP.md`](docs/MCP.md) for JSON request examples and workflow details.
 | Component | Prerequisites | Build Commands | Output |
 |---|---|---|---|
 | **Server** | Docker & Docker Compose | `cd server && docker compose up -d --build` | `api` & `db` containers |
-| **macOS** | macOS 14+ (Apple silicon), Swift 6 toolchain (Xcode or Command Line Tools); Pillow if regenerating `AppIcon.icns` | `cd apps/macos && swift build`<br>`apps/macos/build.sh` | `apps/macos/dist/NotesSync AI.app`<br>`apps/macos/dist/NotesSync-AI-0.1.0.dmg` |
-| **Android** | JDK 21, Android SDK (compileSdk 35, build-tools 36.0.0) | `apps/android/build.sh debug`<br>`apps/android/build.sh release` | `apps/android/app/build/outputs/apk/debug/app-debug.apk`<br>`apps/android/dist/NotesSync-AI-0.1.0.apk` |
+| **macOS** | macOS 14+ (Apple silicon), Swift 6 toolchain (Xcode or Command Line Tools); Pillow if regenerating `AppIcon.icns` | `cd apps/macos && swift build`<br>`apps/macos/build.sh` | `apps/macos/dist/Paperloft.app`<br>`apps/macos/dist/Paperloft-AI-0.1.0.dmg` |
+| **Android** | JDK 21, Android SDK (compileSdk 35, build-tools 36.0.0) | `apps/android/build.sh debug`<br>`apps/android/build.sh release` | `apps/android/app/build/outputs/apk/debug/app-debug.apk`<br>`apps/android/dist/Paperloft-AI-0.1.0.apk` |
 
 ### Android Release Signing
 
@@ -405,8 +405,8 @@ Additional development and live-server verification tools documented in [`apps/m
 cd apps/macos && NOTESSYNC_LIVE_URL=http://my-server:8800 swift test --filter LiveServerTests
 
 # Headless snapshot render or automated UI editor self-test
-cd apps/macos && NOTESSYNC_SNAPSHOT=/tmp/shot.png .build/debug/NotesSync
-cd apps/macos && NOTESSYNC_SELFTEST=1 .build/debug/NotesSync
+cd apps/macos && NOTESSYNC_SNAPSHOT=/tmp/shot.png .build/debug/Paperloft
+cd apps/macos && NOTESSYNC_SELFTEST=1 .build/debug/Paperloft
 ```
 
 ### Android (`Gradle / JUnit`)
@@ -422,7 +422,7 @@ apps/android/build.sh test
 ## Project Structure
 
 ```text
-notessync-ai/
+paperloft/
 ├── README.md
 ├── LICENSE
 ├── docs/
@@ -454,12 +454,12 @@ notessync-ai/
 │   └── tests/                           # pytest suite (auth, sync, merge, chunker, search/AI, MCP, CLI)
 └── apps/
     ├── macos/
-    │   ├── Package.swift                # Swift 6 package (NotesSyncCore + NotesSync)
+    │   ├── Package.swift                # Swift 6 package (NotesSyncCore + Paperloft)
     │   ├── build.sh                     # Release build, ad-hoc sign, DMG packaging
     │   ├── make-icon.py                 # AppIcon generator
     │   ├── README.md
     │   ├── Sources/NotesSyncCore/       # Models, Markdown, InlineMarkdown, BlockOps, SQLite/FTS5, SyncEngine, APIClient
-    │   ├── Sources/NotesSync/           # SwiftUI/AppKit app (Editor/, AI/, Views/, AppModel)
+    │   ├── Sources/Paperloft/           # SwiftUI/AppKit app (Editor/, AI/, Views/, AppModel)
     │   └── Tests/NotesSyncCoreTests/    # Core & live-server test suites
     └── android/
         ├── build.sh                     # Wrapper for test / debug / release APK builds
@@ -490,7 +490,7 @@ notessync-ai/
 Known limitations in `v0.1.0` documented in [`docs/CONTRACT.md`](docs/CONTRACT.md) and [`apps/macos/README.md`](apps/macos/README.md):
 
 - **Images**: Rendered from remote URLs only in v1; binary file/image uploads and server attachment storage are not yet supported.
-- **Tables**: GFM pipe tables are stored and edited as raw Markdown text in v1.
+- **Tables**: GFM pipe tables are shown as editable grids; an edited table is rewritten in one canonical, column-aligned form.
 - **Markdown Subset**: Unrecognized constructs (such as `*` bullets, setext headings, or raw HTML) round-trip verbatim as plain paragraphs.
 - **macOS Block Selection & Drag Handles**: Each editor block uses its own `NSTextView`, so text selection (`⌘A`) is scoped to a single block (AI selection actions operate per block; whole-page actions cover the entire note). Reordering blocks within a page uses cut/paste; drag-and-drop in the sidebar reorders and nests pages.
 - **macOS Signing & Notarization**: Distributed builds are ad-hoc signed rather than notarized, requiring manual Gatekeeper approval on first launch; rebuilding the app changes its signature and triggers a one-time Keychain access prompt.
@@ -501,11 +501,11 @@ Known limitations in `v0.1.0` documented in [`docs/CONTRACT.md`](docs/CONTRACT.m
 
 ## Contributing
 
-Contributions are welcome! Because NotesSync AI spans a Python backend, Swift macOS app, Kotlin Android app, and MCP server:
+Contributions are welcome! Because Paperloft spans a Python backend, Swift macOS app, Kotlin Android app, and MCP server:
 
 1. **Start with the Contract**: Read [`docs/CONTRACT.md`](docs/CONTRACT.md) before modifying API shapes, sync semantics, or Markdown behavior. Update the contract first when changing shared behavior.
 2. **Add Markdown Fixtures**: If you fix a Markdown parser or serializer edge case, add a `.md` fixture in [`docs/fixtures/markdown/`](docs/fixtures/markdown/) and verify byte-for-byte round-tripping across all implementations.
-3. **Run Tests Locally**: Run `pytest`, `swift test`, and `apps/android/build.sh test` for the components you touch before opening a pull request at [`OpenVibes/notessync-ai`](https://github.com/OpenVibes/notessync-ai).
+3. **Run Tests Locally**: Run `pytest`, `swift test`, and `apps/android/build.sh test` for the components you touch before opening a pull request at [`OpenVibes/paperloft`](https://github.com/OpenVibes/paperloft).
 4. **Keep Secrets Local**: Never commit `.env` files, API tokens (`nsk_…`), or Android keystores (`*.jks`, `keystore.properties`).
 
 ---
