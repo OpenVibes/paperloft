@@ -3,7 +3,8 @@ import NotesSyncCore
 
 /// One block of the page (or the title): a TextKit 1 text view that grows with its text. The block's
 /// source text is Markdown; this view only *styles* it, so what is stored is exactly what was typed.
-final class BlockNSTextView: NSTextView {
+/// Table cells use the subclass `TableCellNSTextView`.
+class BlockNSTextView: NSTextView {
     /// nil for the title field.
     var blockID: UUID?
     weak var editor: EditorModel?
@@ -18,6 +19,12 @@ final class BlockNSTextView: NSTextView {
     override var undoManager: UndoManager? { editor?.undoManager ?? super.undoManager }
 
     static func make() -> BlockNSTextView {
+        withTextContainer { BlockNSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 24), textContainer: $0) }
+    }
+
+    /// Builds a text view on a TextKit 1 stack. Only the storage keeps the rest of the stack alive until
+    /// the view has taken it over, so the view has to be made in here.
+    static func withTextContainer<V: BlockNSTextView>(_ make: (NSTextContainer) -> V) -> V {
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
         let container = NSTextContainer(size: NSSize(width: 400, height: CGFloat.greatestFiniteMagnitude))
@@ -25,7 +32,7 @@ final class BlockNSTextView: NSTextView {
         container.widthTracksTextView = true
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
-        let tv = BlockNSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 24), textContainer: container)
+        let tv = withExtendedLifetime(storage) { make(container) }
         tv.isRichText = false
         tv.importsGraphics = false
         tv.allowsUndo = true
@@ -71,34 +78,42 @@ final class BlockNSTextView: NSTextView {
     /// Height needed to show all the text at `width`.
     func height(forWidth width: CGFloat) -> CGFloat {
         guard let lm = layoutManager, let tc = textContainer else { return 24 }
-        let w = max(40, width)
+        let w = max(40, width - textContainerInset.width * 2)
         if abs(tc.containerSize.width - w) > 0.5 {
             tc.containerSize = NSSize(width: w, height: .greatestFiniteMagnitude)
-            if abs(bounds.width - w) > 0.5 { needsLayout = true }
+            if abs(bounds.width - width) > 0.5 { needsLayout = true }
         }
         lm.ensureLayout(for: tc)
         let used = lm.usedRect(for: tc).height
         let font = (typingAttributes[.font] as? NSFont) ?? .systemFont(ofSize: 16)
         let spacing = (typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.lineSpacing ?? 0
         let oneLine = lm.defaultLineHeight(for: font) + spacing
-        return ceil(max(used, oneLine))
+        return ceil(max(used, oneLine)) + textContainerInset.height * 2
     }
 
     // MARK: Styling
 
     var hidesMarkersWhenAway: Bool { blockKind.hasInlineMarkdown && !isTitle }
 
+    /// Show the Markdown marks around the caret?
+    var showsMarkers: Bool { window?.firstResponder === self }
+
+    /// The look of the text before any inline Markdown.
+    var baseAttributes: [NSAttributedString.Key: Any] {
+        isTitle ? BlockStyle.title() : BlockStyle.attributes(for: blockKind)
+    }
+
     /// Re-applies fonts, colours and inline-Markdown looks to the whole text. Attribute-only: never
     /// touches the characters or the selection.
     func restyle() {
         guard let storage = textStorage, !hasMarkedText() else { return }
         let full = NSRange(location: 0, length: storage.length)
-        let base = isTitle ? BlockStyle.title() : BlockStyle.attributes(for: blockKind)
+        let base = baseAttributes
         storage.beginEditing()
         storage.setAttributes(base, range: full)
         if blockKind.hasInlineMarkdown, !isTitle, full.length > 0 {
             let sel = selectedRange()
-            let focused = window?.firstResponder === self
+            let focused = showsMarkers
             for span in InlineMarkdown.spans(in: storage.string) {
                 let touched = focused && sel.location <= NSMaxRange(span.range) && NSMaxRange(sel) >= span.range.location
                 BlockStyle.apply(span, to: storage, hideMarkers: !touched)
@@ -114,7 +129,7 @@ final class BlockNSTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty, alwaysShowPlaceholder || window?.firstResponder === self else { return }
-        var attrs = isTitle ? BlockStyle.title() : BlockStyle.attributes(for: blockKind)
+        var attrs = baseAttributes
         attrs[.foregroundColor] = NSColor.tertiaryLabelColor
         attrs[.strikethroughStyle] = nil
         let origin = textContainerOrigin
@@ -266,7 +281,7 @@ final class BlockNSTextView: NSTextView {
         return firstRect(forCharacterRange: selectedRange(), actualRange: &actual)
     }
 
-    private func toggle(_ style: InlineStyle) {
+    func toggle(_ style: InlineStyle) {
         guard !isTitle, blockKind.hasInlineMarkdown, isEditable else { NSSound.beep(); return }
         var url: String?
         if style == .link, let s = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -299,7 +314,9 @@ final class BlockNSTextView: NSTextView {
     // MARK: Paste
 
     override func paste(_ sender: Any?) {
-        guard let s = NSPasteboard.general.string(forType: .string) else { return }
+        guard var s = NSPasteboard.general.string(forType: .string) else { return }
+        // Cells copied from a table arrive as a table.
+        if !isTitle, blockKind.hasInlineMarkdown, let cells = CopiedCells.fromPasteboard() { s = cells.table.serialize() + "\n" }
         if !isTitle, let editor, let id = blockID, editor.handlePaste(id, selection: selectedRange(), string: s) { return }
         let text = isTitle ? s.replacingOccurrences(of: "\n", with: " ") : s
         if shouldChangeText(in: selectedRange(), replacementString: text) {
@@ -313,13 +330,16 @@ final class BlockNSTextView: NSTextView {
     // MARK: Links
 
     override func mouseDown(with event: NSEvent) {
-        if let url = linkURL(at: event), !isTitle {
-            if InlineMarkdown.pageID(fromURL: url) != nil || event.modifierFlags.contains(.command) {
-                editor?.openLink(url)
-                return
-            }
-        }
+        if openLink(at: event) { return }
         super.mouseDown(with: event)
+    }
+
+    /// Page links open on a click, web links on ⌘-click.
+    func openLink(at event: NSEvent) -> Bool {
+        guard let url = linkURL(at: event), !isTitle,
+              InlineMarkdown.pageID(fromURL: url) != nil || event.modifierFlags.contains(.command) else { return false }
+        editor?.openLink(url)
+        return true
     }
 
     private func linkURL(at event: NSEvent) -> String? {

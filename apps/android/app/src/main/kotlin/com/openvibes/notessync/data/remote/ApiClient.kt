@@ -260,15 +260,12 @@ class ApiClient(
         var token = sessionAccessor.getAccessToken()?.takeIf { it.isNotBlank() } ?: tryRefreshToken(null)
         var resp = awaitCall(request(token), slowClient)
         if (resp.code == 401) {
-            resp.close()
             token = tryRefreshToken(token)
             resp = awaitCall(request(token), slowClient)
         }
-        resp.use { r ->
-            if (r.isSuccessful) return r.body?.bytes() ?: ByteArray(0)
-            val err = parseErrorBody(r.body?.string().orEmpty())
-            throw ApiException.HttpError(r.code, err?.code ?: "http_${r.code}", err?.message ?: "Could not load the file (${r.code}).")
-        }
+        if (resp.code in 200..299) return resp.bytes
+        val err = parseErrorBody(resp.text())
+        throw ApiException.HttpError(resp.code, err?.code ?: "http_${resp.code}", err?.message ?: "Could not load the file (${resp.code}).")
     }
 
     private val slowClient: OkHttpClient by lazy {
@@ -336,7 +333,7 @@ class ApiClient(
 
         val firstResp = awaitCall(firstReq, client)
         val firstCode = firstResp.code
-        val firstBodyStr = firstResp.use { it.body?.string().orEmpty() }
+        val firstBodyStr = firstResp.text()
 
         if (firstCode in 200..299) {
             return parser(firstBodyStr)
@@ -392,7 +389,7 @@ class ApiClient(
 
         val response = awaitCall(request)
         val code = response.code
-        val bodyStr = response.use { it.body?.string().orEmpty() }
+        val bodyStr = response.text()
         if (code in 200..299) {
             val authResp = json.decodeFromString<AuthResponse>(bodyStr)
             sessionAccessor.onTokensRefreshed(authResp)
@@ -416,12 +413,12 @@ class ApiClient(
     }
 
     private suspend fun <T> handleResponse(
-        response: Response,
+        response: Reply,
         parser: (String) -> T,
         markUnauthorizedAsExpired: Boolean = false,
     ): T {
         val code = response.code
-        val bodyStr = response.use { it.body?.string().orEmpty() }
+        val bodyStr = response.text()
         if (code in 200..299) {
             return parser(bodyStr)
         }
@@ -451,8 +448,17 @@ class ApiClient(
         }
     }
 
-    private suspend fun awaitCall(request: Request, client: OkHttpClient = httpClient): Response =
-        suspendCancellableCoroutine { cont: CancellableContinuation<Response> ->
+    /** A whole reply, already read from the network. */
+    private class Reply(val code: Int, val bytes: ByteArray) {
+        fun text(): String = bytes.toString(Charsets.UTF_8)
+    }
+
+    /**
+     * Reads the reply on OkHttp's own thread. Callers often run on the UI thread, where reading the rest of a
+     * reply that has not fully arrived yet fails with a NetworkOnMainThreadException.
+     */
+    private suspend fun awaitCall(request: Request, client: OkHttpClient = httpClient): Reply =
+        suspendCancellableCoroutine { cont: CancellableContinuation<Reply> ->
             val call = client.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -465,11 +471,12 @@ class ApiClient(
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    if (cont.isActive) {
-                        cont.resume(response)
-                    } else {
-                        response.close()
+                    val reply = try {
+                        response.use { Reply(it.code, it.body?.bytes() ?: ByteArray(0)) }
+                    } catch (e: IOException) {
+                        return onFailure(call, e)
                     }
+                    if (cont.isActive) cont.resume(reply)
                 }
             })
         }

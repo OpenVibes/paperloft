@@ -67,7 +67,7 @@ struct BlockRow: View {
     /// and the caret stays where it was.
     var body: some View {
         Group {
-            if block.kind == .table, !editor.rawTables.contains(block.id), let table = MarkdownTable.parse(block.text) {
+            if block.kind == .table, !editor.rawTables.contains(block.id), let table = editor.table(of: block) {
                 TableBlockView(editor: editor, block: block, table: table)
                     .padding(.leading, indentWidth)
             } else if block.kind == .divider {

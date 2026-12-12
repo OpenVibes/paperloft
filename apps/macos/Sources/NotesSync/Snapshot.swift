@@ -7,7 +7,7 @@ import NotesSyncCore
 /// so it needs no screen-recording permission.
 ///
 /// `NOTESSYNC_SNAPSHOT_SCENE` picks what to show: `page` (default), `ai`, `switcher`, `trash`,
-/// `login`, `slash`, `mobile` (narrow window).
+/// `table`, `table-select` (cells selected), `login`, `slash`, `mobile` (narrow window).
 enum Snapshot {
     static var path: String? { ProcessInfo.processInfo.environment["NOTESSYNC_SNAPSHOT"] }
     static var isActive: Bool { path != nil }
@@ -27,7 +27,7 @@ enum Snapshot {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(900))
             model.refreshTree()
-            let target = model.tree.pages.values.first { $0.page.title == (scene == "table" ? "Reading plan" : "Getting started") }
+            let target = model.tree.pages.values.first { $0.page.title == (scene.hasPrefix("table") ? "Reading plan" : "Getting started") }
             if scene == "trash" {
                 if let t = model.tree.pages.values.first(where: { $0.page.title == "Old draft" }) { model.moveToTrash(t.id) }
                 model.select(.trash)
@@ -78,6 +78,10 @@ enum Snapshot {
             window.setContentSize(size)
             window.center()
             try? await Task.sleep(for: .milliseconds(1200))
+            if scene == "table-select", let view = window.contentView.flatMap(findCell), let c = view.controller {
+                c.select(from: CellID(row: 0, col: 0), to: CellID(row: 1, col: 2))
+                try? await Task.sleep(for: .milliseconds(600))
+            }
             capture(window)
             if let sheet = window.sheets.first, let view = sheet.contentView, let path, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: rep)
@@ -85,6 +89,13 @@ enum Snapshot {
             }
             NSApp.terminate(nil)
         }
+    }
+
+    @MainActor
+    private static func findCell(_ v: NSView) -> TableCellNSTextView? {
+        if let c = v as? TableCellNSTextView { return c }
+        for sub in v.subviews { if let c = findCell(sub) { return c } }
+        return nil
     }
 
     @MainActor
@@ -130,8 +141,8 @@ enum Snapshot {
         | Book | Pages | Rating | Status |
         |---|---:|:---:|---|
         | *Designing Data-Intensive Applications* | 616 | 5 | Reading, chapter 5 of 12 |
-        | *The Pragmatic Programmer* | 352 | 5 | Done |
-        | **A Philosophy of Software Design** | 190 | 4 | Next: start week 3 |
+        | *The Pragmatic Programmer* | 352 | 5 | ==✅ Done== |
+        | **A Philosophy of Software Design** | 190 | 4 | [Next: start week 3]{.blue} → |
         | `Crafting Interpreters` | 640 | 4 | Later |
 
         Type `/table` for a new one, or ask AI to make one.

@@ -8,6 +8,7 @@ import com.openvibes.notessync.AppContainer
 import com.openvibes.notessync.data.local.SessionState
 import com.openvibes.notessync.data.local.SessionStore
 import com.openvibes.notessync.data.remote.ApiException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -92,10 +93,17 @@ class LoginViewModel(
                 _uiState.update { it.copy(isLoading = false, password = "") }
                 onAuthenticated()
             } catch (e: ApiException) {
-                _uiState.update { it.copy(isLoading = false, errorMessage = e.message) }
+                val message = if (e is ApiException.HttpError && e.errorCode == "registration_closed") {
+                    "This server isn't taking new accounts. If you already have one, choose Sign in above."
+                } else {
+                    e.message
+                }
+                _uiState.update { it.copy(isLoading = false, errorMessage = message) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(isLoading = false, errorMessage = e.message ?: "Authentication failed.")
+                    it.copy(isLoading = false, errorMessage = "Sign-in failed: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
         }

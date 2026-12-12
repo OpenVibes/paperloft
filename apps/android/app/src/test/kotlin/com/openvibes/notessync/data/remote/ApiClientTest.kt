@@ -1,15 +1,26 @@
 package com.openvibes.notessync.data.remote
 
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class ApiClientTest {
 
@@ -203,5 +214,47 @@ class ApiClientTest {
 
         assertEquals(503, caught?.httpCode)
         assertEquals("ai_unavailable", caught?.errorCode)
+    }
+
+    /** Android refuses network reads on the UI thread, so a reply must never be read where it was asked for. */
+    private fun threadThatReadsTheReply(call: suspend (ApiClient) -> Unit): String {
+        val reader = AtomicReference("nobody")
+        val http = OkHttpClient.Builder().eventListener(object : EventListener() {
+            override fun responseBodyEnd(call: Call, byteCount: Long) = reader.set(Thread.currentThread().name)
+        }).build()
+        val accessor = FakeSessionAccessor(server.url("/").toString().trimEnd('/'), "access", "refresh")
+        Executors.newSingleThreadExecutor { Thread(it, "ui") }.asCoroutineDispatcher().use { ui ->
+            runBlocking { withContext(ui) { call(ApiClient(accessor, http)) } }
+        }
+        return reader.get()
+    }
+
+    @Test
+    fun repliesAreNotReadOnTheUiThread() {
+        val auth = """{"user":{"id":"u1","username":"u","created_at":"2026-12-01T00:00:00.000Z"},""" +
+            """"access_token":"a","refresh_token":"r","expires_in":3600}"""
+        // The body comes a moment after the headers, as it does over a real network.
+        fun late(body: String) = MockResponse().setBody(body).setBodyDelay(200, TimeUnit.MILLISECONDS)
+
+        server.enqueue(late(auth))
+        val login = threadThatReadsTheReply { it.login(server.url("/").toString(), "user", "password1", "Phone") }
+        server.enqueue(late("""{"user":{"id":"u1","username":"u","created_at":"2026-12-01T00:00:00.000Z"}}"""))
+        val me = threadThatReadsTheReply { it.me() }
+        server.enqueue(late("picture"))
+        val file = threadThatReadsTheReply { assertEquals("picture", String(it.fileBytes("f1"))) }
+
+        for (reader in listOf(login, me, file)) assertTrue("read on $reader", !reader.startsWith("ui") && reader != "nobody")
+    }
+
+    @Test
+    fun aReplyCutOffHalfWayIsANetworkError() = runTest {
+        server.enqueue(MockResponse().setBody("x".repeat(100_000)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        val accessor = FakeSessionAccessor(server.url("/").toString().trimEnd('/'), "access", "refresh")
+        try {
+            ApiClient(accessor).me()
+            fail("should have failed")
+        } catch (e: ApiException.NetworkError) {
+            assertTrue(!e.message.isNullOrBlank())
+        }
     }
 }

@@ -77,6 +77,8 @@ final class EditorModel {
         slashCancel()
         formatBar.hide()
         undoManager.removeAllActions()
+        tables.removeAll()
+        cellEdit = nil
         selection = nil
         pendingFocus = nil
         typeAhead.removeAll()
@@ -163,6 +165,7 @@ final class EditorModel {
 
     func userChangedText(_ id: UUID, text: String, selection sel: NSRange) {
         guard let i = index(of: id) else { return }
+        cellEdit = nil
         blocks[i].text = text
         let snapshot = blocks
         if let caret = BlockOps.applyShortcut(&blocks, index: i, caret: sel.location) {
@@ -193,6 +196,7 @@ final class EditorModel {
     // MARK: Structural editing
 
     private func registerUndo(_ name: String, before: [Block]) {
+        cellEdit = nil
         let after = blocks
         undoManager.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated { target.applySnapshot(before, counterpart: after, name: name) }
@@ -201,6 +205,7 @@ final class EditorModel {
     }
 
     private func applySnapshot(_ target: [Block], counterpart: [Block], name: String) {
+        cellEdit = nil
         let current = blocks
         blocks = target
         BlockOps.ensureTrailingParagraph(&blocks)
@@ -320,15 +325,58 @@ final class EditorModel {
     /// The table cell to start editing (row -1 = header), e.g. right after inserting a table.
     var tableEditTarget: TableCellTarget?
 
+    /// The grid of a table block. The last one written is kept as it was typed (spaces at the end of a
+    /// cell included), so saving on every keystroke never changes text under the caret.
+    func table(of block: Block) -> MarkdownTable? {
+        guard block.kind == .table else { return nil }
+        if let kept = tables[block.id], kept.text == block.text { return kept.table }
+        guard let table = MarkdownTable.parse(block.text) else { return nil }
+        tables[block.id] = (block.text, table)
+        return table
+    }
+
+    func table(_ id: UUID) -> MarkdownTable? { index(of: id).flatMap { table(of: blocks[$0]) } }
+
+    @ObservationIgnored private var tables: [UUID: (text: String, table: MarkdownTable)] = [:]
+
     func setTable(_ id: UUID, _ table: MarkdownTable, undoName: String) {
         guard let i = index(of: id), blocks[i].kind == .table, !readOnly else { return }
         let text = table.serialize()
         guard text != blocks[i].text else { return }
         let before = blocks
+        tables[id] = (text, table)
         blocks[i].text = text
         registerUndo(undoName, before: before)
         save()
     }
+
+    /// The run of typing in one cell that ⌘Z takes back in one go.
+    private struct CellEdit { var id: UUID, row: Int, col: Int, last: Date }
+    @ObservationIgnored private var cellEdit: CellEdit?
+
+    /// Text typed in a cell (row -1 is the header). Saved right away.
+    func userChangedCell(_ id: UUID, row: Int, col: Int, text: String) {
+        guard let i = index(of: id), !readOnly, var t = table(of: blocks[i]) else { return }
+        t.setCell(row, col, text)
+        let md = t.serialize()
+        guard t != table(of: blocks[i]) else { return }
+        let before = blocks
+        tables[id] = (md, t)
+        blocks[i].text = md
+        if let e = cellEdit, e.id == id, e.row == row, e.col == col, Date().timeIntervalSince(e.last) < 3 {
+            cellEdit?.last = Date()
+        } else {
+            undoManager.registerUndo(withTarget: self) { target in
+                MainActor.assumeIsolated { target.applySnapshot(before, counterpart: target.blocks, name: "Edit Cell") }
+            }
+            undoManager.setActionName("Edit Cell")
+            cellEdit = CellEdit(id: id, row: row, col: col, last: Date())
+        }
+        save()
+    }
+
+    /// The caret left the cell: the next typing is a new undo step.
+    func endCellEdit() { cellEdit = nil }
 
     func toggleRawTable(_ id: UUID) {
         if rawTables.contains(id) {

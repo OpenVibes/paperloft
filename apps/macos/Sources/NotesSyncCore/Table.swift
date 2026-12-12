@@ -72,6 +72,11 @@ public struct MarkdownTable: Equatable, Sendable {
                 i += 2
                 continue
             }
+            if ch == "\\", inCode == 0, i + 1 < chars.count, chars[i + 1] == "`" {
+                cur.append("\\`")  // a literal backtick: opens nothing
+                i += 2
+                continue
+            }
             if ch == "`" {
                 var run = 0
                 while i < chars.count, chars[i] == "`" { run += 1; i += 1 }
@@ -96,7 +101,9 @@ public struct MarkdownTable: Equatable, Sendable {
     /// Canonical Markdown: `| a | b |` rows, columns padded to the same width.
     public func serialize() -> String {
         let n = columnCount
-        let esc: (String) -> String = { $0.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "|", with: "\\|") }
+        let esc: (String) -> String = {
+            Self.escapeLoneBackticks($0.replacingOccurrences(of: "\n", with: " ")).replacingOccurrences(of: "|", with: "\\|")
+        }
         let head = header.map(esc)
         let body = rows.map { $0.map(esc) }
         var width = Array(repeating: 3, count: n)
@@ -119,6 +126,48 @@ public struct MarkdownTable: Equatable, Sendable {
             }
         }.joined(separator: " | ") + " |"
         return ([line(head), delim] + body.map(line)).joined(separator: "\n")
+    }
+
+    /// Backticks that open no code span are written as `` \` ``; a bare one would make `splitRow` read
+    /// the cells after it as one code span.
+    private static func escapeLoneBackticks(_ cell: String) -> String {
+        guard cell.contains("`") else { return cell }
+        let chars = Array(cell)
+        func run(at i: Int) -> Int {
+            var n = 0
+            while i + n < chars.count, chars[i + n] == "`" { n += 1 }
+            return n
+        }
+        func closing(_ n: Int, from start: Int) -> Int? {
+            var j = start
+            while j < chars.count {
+                let m = run(at: j)
+                if m == n { return j }
+                j += max(1, m)
+            }
+            return nil
+        }
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\", i + 1 < chars.count, chars[i + 1] == "`" {
+                out += "\\`"
+                i += 2
+                continue
+            }
+            let n = run(at: i)
+            if n == 0 {
+                out.append(chars[i])
+                i += 1
+            } else if let end = closing(n, from: i + n) {
+                out += String(chars[i..<(end + n)])
+                i = end + n
+            } else {
+                out += String(repeating: "\\`", count: n)
+                i += n
+            }
+        }
+        return out
     }
 
     // MARK: Editing (row -1 is the header row)
@@ -161,6 +210,27 @@ public struct MarkdownTable: Equatable, Sendable {
     public mutating func setAlign(_ col: Int, _ a: Align) {
         guard col >= 0, col < columnCount else { return }
         align[col] = a
+    }
+
+    // MARK: Pasting
+
+    /// Writes `grid` with its top left corner at (`row`, `col`), adding rows and columns as needed.
+    public mutating func paste(_ grid: [[String]], row: Int, col: Int) {
+        guard row >= -1, col >= 0, col < columnCount, let widest = grid.map(\.count).max() else { return }
+        while columnCount < col + widest { insertColumn(at: columnCount) }
+        while rows.count < row + grid.count { insertRow(at: rows.count) }
+        for (r, cells) in grid.enumerated() {
+            for (c, text) in cells.enumerated() { setCell(row + r, col + c, text) }
+        }
+    }
+
+    /// Cells copied from a spreadsheet (tabs between cells) or a Markdown table. Nil for ordinary text.
+    public static func grid(fromText text: String) -> [[String]]? {
+        if let t = parse(text) { return [t.header] + t.rows }
+        guard text.contains("\t") else { return nil }
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        while lines.count > 1, lines.last == "" { lines.removeLast() }
+        return lines.map { $0.components(separatedBy: "\t") }
     }
 
     private static func pad<T>(_ a: [T], _ n: Int, with fill: T) -> [T] {

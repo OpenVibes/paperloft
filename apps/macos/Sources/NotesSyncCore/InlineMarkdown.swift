@@ -74,6 +74,14 @@ public enum InlineMarkdown {
         return parser.out
     }
 
+    /// The text as it is read: markers (`**`, `==`, `[`, `](url)`…) left out.
+    public static func plainText(_ text: String) -> String {
+        let out = NSMutableString(string: text)
+        let markers = spans(in: text).flatMap { [$0.open, $0.close] }.sorted { $0.location > $1.location }
+        for m in markers { out.deleteCharacters(in: m) }
+        return out as String
+    }
+
     // MARK: - Parser
 
     private struct Parser {
@@ -443,5 +451,99 @@ public enum InlineFormat {
         let body = ns.substring(with: inner)
         let out = ns.replacingCharacters(in: inner, with: "==" + body + "==")
         return TextEdit(text: out, selection: NSRange(location: inner.location + 2, length: inner.length))
+    }
+}
+
+// MARK: - Formatting a whole text (selected table cells)
+
+extension InlineFormat {
+    /// Is all of the text (spaces aside) highlighted or on a background color?
+    public static func isHighlighted(_ text: String) -> Bool {
+        covers(text, by: { if case let .colored(_, background) = $0 { return background != nil } else { return false } })
+    }
+
+    public static func isStyled(_ text: String, _ style: InlineStyle) -> Bool { covers(text, by: style.matches) }
+
+    /// The whole text highlighted, or with every highlight and background removed.
+    public static func highlighted(_ text: String, on: Bool) -> String {
+        let s = colored(text, nil, background: true)
+        return on ? wrapped(s) { toggleHighlight(in: s, selection: $0).text } : s
+    }
+
+    /// The whole text in one color (`nil` removes it), whatever parts of it were colored before.
+    public static func colored(_ text: String, _ color: NoteColor?, background: Bool) -> String {
+        let s = strip(text) { kind in
+            guard case let .colored(t, bg) = kind, (background ? bg : t) != nil else { return nil }
+            let rest = Colors(text: background ? t : nil, background: background ? nil : bg)
+            return .some(rest.isEmpty ? nil : rest)
+        }
+        guard let color else { return s }
+        return wrapped(s) { setColor(color, background: background, in: s, selection: $0).text }
+    }
+
+    /// The whole text bold (italic…), or with that style removed everywhere. Links can't be set this way.
+    public static func styled(_ text: String, _ style: InlineStyle, on: Bool) -> String {
+        guard style != .link else { return text }
+        let s = strip(text) { style.matches($0) ? .some(nil) : nil }
+        guard on else { return s }
+        if style == .code, s.contains("`") { return text }
+        return wrapped(s) { NSMutableString(string: s).wrapping($0, in: style.marker) }
+    }
+
+    // MARK: Helpers
+
+    private struct Colors {
+        var text: NoteColor?
+        var background: NoteColor?
+        var isEmpty: Bool { text == nil && background == nil }
+    }
+
+    /// Runs `body` on the range of `s` without its outer spaces; text with nothing in it stays as it is.
+    private static func wrapped(_ s: String, _ body: (NSRange) -> String) -> String {
+        let ns = s as NSString
+        var r = NSRange(location: 0, length: ns.length)
+        while r.length > 0, isSpace(ns.character(at: r.location)) { r.location += 1; r.length -= 1 }
+        while r.length > 0, isSpace(ns.character(at: NSMaxRange(r) - 1)) { r.length -= 1 }
+        return r.length == 0 ? s : body(r)
+    }
+
+    /// Takes away every span `match` returns a value for. The value is what is left of it: nil for just
+    /// the text, or the colors it keeps.
+    private static func strip(_ text: String, _ match: (InlineSpan.Kind) -> Colors??) -> String {
+        var s = text
+        for _ in 0..<200 {
+            guard let (span, rest) = InlineMarkdown.spans(in: s).compactMap({ sp in match(sp.kind).map { (sp, $0) } }).first else { break }
+            let ns = s as NSString
+            var inner = ns.substring(with: span.content)
+            if let rest { inner = "[" + inner + "]{" + NoteColor.classes(text: rest.text, background: rest.background) + "}" }
+            s = ns.replacingCharacters(in: span.range, with: inner)
+        }
+        return s
+    }
+
+    /// Is every visible, non-space character inside a span `match` accepts?
+    private static func covers(_ text: String, by match: (InlineSpan.Kind) -> Bool) -> Bool {
+        let ns = text as NSString
+        var inside = [Bool](repeating: false, count: ns.length), marker = inside
+        func fill(_ a: inout [Bool], _ r: NSRange) { for i in r.location..<NSMaxRange(r) { a[i] = true } }
+        for span in InlineMarkdown.spans(in: text) {
+            fill(&marker, span.open)
+            fill(&marker, span.close)
+            if match(span.kind) { fill(&inside, span.content) }
+        }
+        var any = false
+        for i in 0..<ns.length where !marker[i] && !isSpace(ns.character(at: i)) {
+            guard inside[i] else { return false }
+            any = true
+        }
+        return any
+    }
+}
+
+private extension NSMutableString {
+    func wrapping(_ r: NSRange, in marker: String) -> String {
+        insert(marker, at: NSMaxRange(r))
+        insert(marker, at: r.location)
+        return self as String
     }
 }
