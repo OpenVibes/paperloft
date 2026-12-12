@@ -29,6 +29,37 @@ from app.services.merge import (
 MAX_TITLE_CHARS = 500
 MAX_CONTENT_BYTES = 1_048_576
 MAX_ICON_CHARS = 64
+MAX_COVER_CHARS = 2048
+# A cover is a built-in "preset:<name>", an uploaded "nsfile://<id>" or an http(s) image URL,
+# optionally followed by "#y=<0-100>" (vertical position of the picture, 50 = centred).
+COVER_PREFIXES = ("preset:", "nsfile://", "https://", "http://")
+# Built-in covers (colours in docs/CONTRACT.md §2.1; the apps draw them). Unknown names are kept and
+# drawn as "gray", so a newer app can add presets without breaking older ones.
+COVER_PRESETS = (
+    "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
+    "loft", "highlighter", "dusk", "sea", "meadow", "ember", "night", "sand",
+)
+
+
+def cover_error(cover: str | None) -> str | None:
+    if cover is None:
+        return None
+    if len(cover) > MAX_COVER_CHARS:
+        return f"invalid_request: cover exceeds {MAX_COVER_CHARS} characters"
+    bad = "invalid_request: cover must be preset:<name>, nsfile://<id> or an http(s) URL"
+    if not cover.startswith(COVER_PREFIXES) or any(c.isspace() for c in cover):
+        return bad
+    base = cover.split("#y=", 1)[0] if "#y=" in cover else cover
+    if base.startswith("nsfile://"):
+        try:
+            uuid.UUID(base[len("nsfile://"):])
+        except ValueError:
+            return bad
+    elif base.startswith("preset:") and not base[len("preset:"):]:
+        return bad
+    elif base.startswith("http") and "://" in base and not base.split("://", 1)[1]:
+        return bad
+    return None
 
 PageSource = Literal["app", "mcp", "ai", "api"]
 
@@ -105,6 +136,7 @@ def _create_revision(
             parent_id=page.parent_id,
             title=page.title,
             icon=page.icon,
+            cover=page.cover,
             content=page.content,
             sort_order=page.sort_order,
             is_favorite=page.is_favorite,
@@ -129,6 +161,7 @@ def _is_identical_to_page(change: SyncChangeIn, existing: Page) -> bool:
         existing.parent_id == change.parent_id
         and existing.title == change.title
         and existing.icon == change.icon
+        and existing.cover == change.cover
         and existing.content == change.content
         and existing.sort_order == change.sort_order
         and existing.is_favorite == change.is_favorite
@@ -210,6 +243,7 @@ async def _purge_page_and_descendants(
     page.parent_id = None
     page.title = ""
     page.icon = None
+    page.cover = None
     page.content = ""
     page.is_favorite = False
     page.deleted_at = page.deleted_at or deleted_at_hint or now
@@ -240,6 +274,7 @@ async def _purge_page_and_descendants(
             desc.parent_id = None
             desc.title = ""
             desc.icon = None
+            desc.cover = None
             desc.content = ""
             desc.is_favorite = False
             desc.deleted_at = desc.deleted_at or now
@@ -336,6 +371,17 @@ async def _apply_change_in_tx(
     if existing is not None and existing.user_id != user_id:
         return SyncChangeResultOut(id=change.id, status="rejected", error="not_found")
 
+    # Apps from before covers existed send no `cover` key: their edits keep the server's cover.
+    if "cover" not in change.model_fields_set:
+        change = change.model_copy(
+            update={"cover": existing.cover if existing is not None else None}
+        )
+    elif change.cover == "":
+        change = change.model_copy(update={"cover": None})
+    cover_err = cover_error(change.cover)
+    if cover_err is not None:
+        return SyncChangeResultOut(id=change.id, status="rejected", error=cover_err)
+
     now = now_utc_ms()
 
     if existing is not None and existing.purged:
@@ -377,6 +423,7 @@ async def _apply_change_in_tx(
             parent_id=None if change.purged else change.parent_id,
             title="" if change.purged else change.title,
             icon=None if change.purged else change.icon,
+            cover=None if change.purged else change.cover,
             content="" if change.purged else change.content,
             sort_order=change.sort_order,
             is_favorite=False if change.purged else change.is_favorite,
@@ -453,6 +500,7 @@ async def _apply_change_in_tx(
         existing.parent_id = change.parent_id
         existing.title = change.title
         existing.icon = change.icon
+        existing.cover = change.cover
         existing.content = change.content
         existing.sort_order = change.sort_order
         existing.is_favorite = change.is_favorite
@@ -501,6 +549,7 @@ async def _apply_change_in_tx(
             is_favorite=base_rev_row.is_favorite,
             deleted_at=base_rev_row.deleted_at,
             purged=base_rev_row.purged,
+            cover=base_rev_row.cover,
         ),
         server=FieldSnapshot(
             parent_id=existing.parent_id,
@@ -510,6 +559,7 @@ async def _apply_change_in_tx(
             is_favorite=existing.is_favorite,
             deleted_at=existing.deleted_at,
             purged=existing.purged,
+            cover=existing.cover,
         ),
         client=FieldSnapshot(
             parent_id=change.parent_id,
@@ -519,6 +569,7 @@ async def _apply_change_in_tx(
             is_favorite=change.is_favorite,
             deleted_at=change.deleted_at,
             purged=change.purged,
+            cover=change.cover,
         ),
         server_updated_at=existing.updated_at,
         client_updated_at=change.updated_at,
@@ -561,6 +612,7 @@ async def _apply_change_in_tx(
         existing.parent_id != merged_fields.parent_id
         or existing.title != merged_fields.title
         or existing.icon != merged_fields.icon
+        or existing.cover != merged_fields.cover
         or existing.sort_order != merged_fields.sort_order
         or existing.is_favorite != merged_fields.is_favorite
         or _opt_ts(existing.deleted_at) != _opt_ts(merged_fields.deleted_at)
@@ -573,6 +625,7 @@ async def _apply_change_in_tx(
         existing.parent_id = merged_fields.parent_id
         existing.title = merged_fields.title
         existing.icon = merged_fields.icon
+        existing.cover = merged_fields.cover
         existing.content = merged_content
         existing.sort_order = merged_fields.sort_order
         existing.is_favorite = merged_fields.is_favorite
@@ -606,6 +659,7 @@ async def _apply_change_in_tx(
         existing.parent_id = merged_fields.parent_id
         existing.title = merged_fields.title
         existing.icon = merged_fields.icon
+        existing.cover = merged_fields.cover
         existing.sort_order = merged_fields.sort_order
         existing.is_favorite = merged_fields.is_favorite
         existing.deleted_at = merged_fields.deleted_at
@@ -639,6 +693,7 @@ async def _apply_change_in_tx(
         parent_id=existing.parent_id,
         title=_build_conflict_title(change.title, existing.title),
         icon=change.icon,
+        cover=change.cover,
         content=change.content,
         sort_order=copy_sort_order,
         is_favorite=False,
@@ -882,6 +937,7 @@ async def list_pages(
             parent_id=page.parent_id,
             title=page.title,
             icon=page.icon,
+            cover=page.cover,
             sort_order=page.sort_order,
             is_favorite=page.is_favorite,
             created_at=page.created_at,

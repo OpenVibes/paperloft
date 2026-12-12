@@ -144,6 +144,24 @@ class PageRepository(
         syncCoordinator.scheduleDebouncedEditSync()
     }
 
+    suspend fun setCover(pageId: String, cover: String?) {
+        val now = TimeUtil.nowUtcMs()
+        database.withTransaction {
+            val current = dao.getById(pageId) ?: return@withTransaction
+            if (current.cover == cover) return@withTransaction
+            dao.upsert(
+                current.copy(
+                    cover = cover,
+                    updatedAt = now,
+                    dirty = true,
+                    localVersion = current.localVersion + 1,
+                    syncError = null,
+                )
+            )
+        }
+        syncCoordinator.scheduleDebouncedEditSync()
+    }
+
     suspend fun toggleFavorite(pageId: String) {
         val now = TimeUtil.nowUtcMs()
         database.withTransaction {
@@ -255,6 +273,7 @@ class PageRepository(
                             title = "",
                             content = "",
                             icon = null,
+                            cover = null,
                             deletedAt = desc.deletedAt ?: now,
                             updatedAt = now,
                             purged = true,
@@ -283,6 +302,7 @@ class PageRepository(
                                 title = "",
                                 content = "",
                                 icon = null,
+                                cover = null,
                             )
                         )
                     }
@@ -292,6 +312,7 @@ class PageRepository(
                         title = "",
                         content = "",
                         icon = null,
+                        cover = null,
                         deletedAt = root.deletedAt ?: now,
                         updatedAt = now,
                         purged = true,

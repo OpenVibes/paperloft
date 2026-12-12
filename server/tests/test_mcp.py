@@ -311,6 +311,29 @@ async def test_mcp_auth_and_end_to_end_lifecycle(
                         assert not upd_ok.isError
                         assert "rev: 4" in _extract_text(upd_ok)
 
+                        # Covers: set, shown by read_page, kept by other edits, cleared with ''
+                        cov_ok = await session.call_tool(
+                            "update_page",
+                            arguments={"page_id": root_id, "cover": "preset:dusk"},
+                        )
+                        assert not cov_ok.isError
+                        cov_bad = await session.call_tool(
+                            "update_page",
+                            arguments={"page_id": root_id, "cover": "javascript:alert(1)"},
+                        )
+                        assert cov_bad.isError
+                        await session.call_tool(
+                            "update_page", arguments={"page_id": root_id, "title": "Root"}
+                        )
+                        rp_cov = await session.call_tool("read_page", arguments={"page_id": root_id})
+                        assert "- cover: preset:dusk" in _extract_text(rp_cov)
+                        cov_clear = await session.call_tool(
+                            "update_page", arguments={"page_id": root_id, "cover": ""}
+                        )
+                        assert not cov_clear.isError
+                        rp_cov = await session.call_tool("read_page", arguments={"page_id": root_id})
+                        assert "- cover: none" in _extract_text(rp_cov)
+
                         # Index pages via worker and run search_notes, find_related, ask_notes
                         await db_session.execute(
                             update(IndexQueue).values(
@@ -392,7 +415,7 @@ async def test_mcp_auth_and_end_to_end_lifecycle(
                                 )
                             ).all()
                         )
-                        assert len(revs) == 4
+                        assert len(revs) == 7  # 4 + three cover edits
                         assert all(r.source == "mcp" for r in revs)
 
             # 4. Bob cannot read Alice's page via MCP

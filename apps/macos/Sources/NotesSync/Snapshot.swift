@@ -7,7 +7,8 @@ import NotesSyncCore
 /// so it needs no screen-recording permission.
 ///
 /// `NOTESSYNC_SNAPSHOT_SCENE` picks what to show: `page` (default), `ai`, `switcher`, `trash`,
-/// `table`, `table-select` (cells selected), `login`, `slash`, `mobile` (narrow window).
+/// `table`, `table-select` (cells selected), `login`, `slash`, `mobile` (narrow window), `cover`
+/// (a gradient cover), `cover-<preset>`, `cover-photo` (a picture cover).
 enum Snapshot {
     static var path: String? { ProcessInfo.processInfo.environment["NOTESSYNC_SNAPSHOT"] }
     static var isActive: Bool { path != nil }
@@ -22,6 +23,28 @@ enum Snapshot {
         return model
     }
 
+    /// A made-up landscape for the `cover-photo` scene: sky, sun, two hills.
+    static func demoPhoto() -> Data {
+        let size = NSSize(width: 1600, height: 900)
+        let img = NSImage(size: size, flipped: false) { r in
+            NSGradient(colors: [NSColor(srgbRed: 0.98, green: 0.80, blue: 0.55, alpha: 1),
+                                NSColor(srgbRed: 0.45, green: 0.55, blue: 0.90, alpha: 1)])?.draw(in: r, angle: 90)
+            NSColor(srgbRed: 1, green: 0.93, blue: 0.7, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 1050, y: 430, width: 220, height: 220)).fill()
+            NSColor(srgbRed: 0.22, green: 0.42, blue: 0.36, alpha: 1).setFill()
+            let hill = NSBezierPath()
+            hill.move(to: .zero); hill.curve(to: NSPoint(x: 1600, y: 160), controlPoint1: NSPoint(x: 500, y: 520), controlPoint2: NSPoint(x: 1000, y: 40))
+            hill.line(to: NSPoint(x: 1600, y: 0)); hill.close(); hill.fill()
+            NSColor(srgbRed: 0.13, green: 0.28, blue: 0.25, alpha: 1).setFill()
+            let front = NSBezierPath()
+            front.move(to: NSPoint(x: 0, y: 120)); front.curve(to: NSPoint(x: 1600, y: 300), controlPoint1: NSPoint(x: 600, y: -60), controlPoint2: NSPoint(x: 1200, y: 420))
+            front.line(to: NSPoint(x: 1600, y: 0)); front.line(to: .zero); front.close(); front.fill()
+            return true
+        }
+        let rep = NSBitmapImageRep(data: img.tiffRepresentation!)!
+        return rep.representation(using: .png, properties: [:])!
+    }
+
     @MainActor
     static func schedule(_ model: AppModel) {
         Task { @MainActor in
@@ -33,6 +56,15 @@ enum Snapshot {
                 model.select(.trash)
             } else if let target {
                 model.open(target.id)
+            }
+            if scene.hasPrefix("cover"), let target {
+                if scene == "cover-photo" {
+                    let id = "0f0f0f0f-1111-4222-8333-444455556666"
+                    await FileCache.shared.store(demoPhoto(), id: id)
+                    model.setCover(target.id, "nsfile://\(id)#y=35")
+                } else {
+                    model.setCover(target.id, "preset:\(scene == "cover" ? "dusk" : String(scene.dropFirst("cover-".count)))")
+                }
             }
             if scene == "table" {
                 model.showInspector = true

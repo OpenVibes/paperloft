@@ -37,6 +37,12 @@ actor FileCache {
         return d
     }
 
+    /// The bytes if this Mac already has them, without asking the server.
+    func cachedData(id: String) -> Data? {
+        if let d = memory.object(forKey: id as NSString) { return d as Data }
+        return try? Data(contentsOf: dir.appendingPathComponent(id))
+    }
+
     /// Remember the bytes of a file just uploaded, so showing it needs no download.
     func store(_ data: Data, id: String) {
         try? data.write(to: dir.appendingPathComponent(id), options: .atomic)

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -149,11 +150,20 @@ class SessionStore(
 
     override suspend fun getDeviceId(): String = ensureDeviceId()
 
-    override suspend fun getCursor(): Long = currentState().cursor
+    /**
+     * 0 until a cursor has been saved by a version that knows every page field: pages pulled by an
+     * older version lost fields it did not know (covers, 0.3.0), so they are pulled again once.
+     */
+    override suspend fun getCursor(): Long {
+        val prefs = dataStore.data.first()
+        if ((prefs[KEY_CURSOR_SCHEMA] ?: 0) < CURSOR_SCHEMA) return 0L
+        return currentState().cursor
+    }
 
     override suspend fun setCursor(cursor: Long) {
         dataStore.edit { prefs ->
             prefs[KEY_CURSOR] = cursor
+            prefs[KEY_CURSOR_SCHEMA] = CURSOR_SCHEMA
         }
     }
 
@@ -172,6 +182,8 @@ class SessionStore(
         private val KEY_REFRESH_TOKEN_ENC = stringPreferencesKey("refresh_token_enc")
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_CURSOR = longPreferencesKey("sync_cursor")
+        private val KEY_CURSOR_SCHEMA = intPreferencesKey("sync_cursor_schema")
+        private const val CURSOR_SCHEMA = 2
         private val KEY_LAST_SYNC_AT = stringPreferencesKey("last_sync_at")
         private val KEY_AUTH_EXPIRED = booleanPreferencesKey("auth_expired")
 

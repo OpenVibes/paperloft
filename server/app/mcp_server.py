@@ -27,6 +27,7 @@ from app.services import tables as tables_service
 from app.services import taste as taste_service
 from app.services.merge import canonical_content
 from app.services import pages as pages_service
+from app.services.pages import COVER_PRESETS
 from app.services import search as search_service
 from app.services.ollama import OllamaClient
 
@@ -515,6 +516,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             "",
             f"- id: `{page.id}`",
             f"- icon: {icon_str}",
+            f"- cover: {page.cover or 'none'}",
             f"- parent_id: `{parent_str}`",
             f"- rev: {page.rev}",
             f"- is_favorite: {str(page.is_favorite).lower()}",
@@ -560,6 +562,17 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             str | None,
             Field(description="Optional single emoji icon."),
         ] = None,
+        cover: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Banner across the top of the page, like a Notion cover: 'preset:<name>' for a built-in one "
+                "(" + ", ".join(COVER_PRESETS) + "), 'nsfile://<id>' for an image uploaded with `upload_file`, "
+                "or an https image URL. Add '#y=<0-100>' to choose which part of a picture shows "
+                "(0 = top, 50 = middle, 100 = bottom)."
+                )
+            ),
+        ] = None,
     ) -> str:
         user = _require_user()
         parsed_parent = _parse_optional_parent_id(parent_id)
@@ -577,6 +590,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     parent_id=parsed_parent,
                     title=title,
                     icon=icon,
+                    cover=cover or None,
                     content=canonical_content(content),
                     sort_order=sort_order,
                     is_favorite=False,
@@ -605,7 +619,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
 
     @mcp.tool(
         description=(
-            "Replace one or more fields of an existing page (`title`, `content`, `icon`, `is_favorite`). "
+            "Replace one or more fields of an existing page (`title`, `content`, `icon`, `cover`, `is_favorite`). "
             "Pass `expected_rev` to prevent overwriting concurrent edits."
         )
     )
@@ -617,6 +631,17 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             str | None,
             Field(description="New emoji icon (pass empty string '' to clear)."),
         ] = None,
+        cover: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Banner across the top of the page, like a Notion cover: 'preset:<name>' for a built-in one "
+                "(" + ", ".join(COVER_PRESETS) + "), 'nsfile://<id>' for an image uploaded with `upload_file`, "
+                "or an https image URL. Add '#y=<0-100>' to choose which part of a picture shows "
+                "(0 = top, 50 = middle, 100 = bottom). Pass '' to remove the cover."
+                )
+            ),
+        ] = None,
         is_favorite: Annotated[bool | None, Field(description="Favorite flag.")] = None,
         expected_rev: Annotated[
             int | None,
@@ -625,9 +650,15 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
     ) -> str:
         user = _require_user()
         page_uuid = _parse_uuid(page_id, "page_id")
-        if title is None and content is None and icon is None and is_favorite is None:
+        if (
+            title is None
+            and content is None
+            and icon is None
+            and cover is None
+            and is_favorite is None
+        ):
             raise ToolError(
-                "Provide at least one field to update (title, content, icon, or is_favorite)."
+                "Provide at least one field to update (title, content, icon, cover, or is_favorite)."
             )
 
         now = now_utc_ms()
@@ -663,6 +694,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     parent_id=existing.parent_id,
                     title=existing.title if title is None else title,
                     icon=new_icon,
+                    cover=existing.cover if cover is None else (cover or None),
                     content=existing.content if content is None else canonical_content(content),
                     sort_order=existing.sort_order,
                     is_favorite=(

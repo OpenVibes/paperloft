@@ -183,6 +183,7 @@ class PageOut(BaseModel):
     parent_id: uuid.UUID | None
     title: str
     icon: str | None
+    cover: str | None = None
     content: str
     sort_order: float
     is_favorite: bool
@@ -201,6 +202,7 @@ class PageSummaryOut(BaseModel):
     parent_id: uuid.UUID | None
     title: str
     icon: str | None
+    cover: str | None = None
     sort_order: float
     is_favorite: bool
     created_at: UTCTimestamp
@@ -226,6 +228,8 @@ class SyncChangeIn(BaseModel):
     parent_id: uuid.UUID | None = None
     title: str
     icon: str | None = None
+    # Optional on the wire: a change without a `cover` key (apps before 0.3.0) keeps the server's cover.
+    cover: str | None = None
     content: str
     sort_order: FiniteFloat
     is_favorite: bool

@@ -117,8 +117,8 @@ All page IDs are lowercase UUID v4 strings.
 | `get_page_tree` | `root_id?`, `max_depth?` (`3`) | Return an indented Markdown outline of active pages with IDs. |
 | `search_notes` | `query`, `mode?` (`"hybrid"`), `limit?` (`10`) | Search notes (`hybrid`, `keyword`, or `semantic`), returning page IDs, titles, heading paths, scores, and snippets. |
 | `read_page` | `page_id`, `with_line_numbers?` (`false`) | Read page metadata (`rev`, `parent_id`, `updated_at`), child pages, and full Markdown content. |
-| `create_page` | `title`, `content?` (`""`), `parent_id?`, `icon?` | Create a new page and return its `id` and `rev`. |
-| `update_page` | `page_id`, `title?`, `content?`, `icon?`, `is_favorite?`, `expected_rev?` | Replace specified fields on a page. Pass `expected_rev` to fail fast if a device edited the page since your last read. |
+| `create_page` | `title`, `content?` (`""`), `parent_id?`, `icon?`, `cover?` | Create a new page and return its `id` and `rev`. |
+| `update_page` | `page_id`, `title?`, `content?`, `icon?`, `cover?`, `is_favorite?`, `expected_rev?` | Replace specified fields on a page. `cover` is the banner: `preset:<name>`, `nsfile://<id>` (from `upload_file`) or an https picture URL, optionally `#y=<0-100>`; `""` removes it. Pass `expected_rev` to fail fast if a device edited the page since your last read. |
 | `edit_page` | `page_id`, `edits: [{old_text, new_text}]`, `expected_rev?` | Atomically apply ordered exact find-and-replace edits. Each `old_text` must match **exactly once** (otherwise zero edits are applied and an error explains why). |
 | `append_to_page` | `page_id`, `content`, `under_heading?` | Append Markdown to the end of the page or the end of a specific heading section. |
 | `create_table` | `page_id`, `columns`, `rows`, `align?`, `under_heading?`, `intro?` | Add a table (shown as an editable grid in the apps) at the end of the page or a section. Cells are inline Markdown, one line each. |

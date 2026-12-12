@@ -78,6 +78,11 @@ import com.openvibes.notessync.data.repository.PageTreeHelper
 import com.openvibes.notessync.markdown.BlockTargetType
 import com.openvibes.notessync.ui.components.ConflictBadge
 import com.openvibes.notessync.ui.components.EmojiPickerSheet
+import com.openvibes.notessync.ui.components.Cover
+import com.openvibes.notessync.ui.components.CoverBanner
+import com.openvibes.notessync.ui.components.CoverPickerSheet
+import com.openvibes.notessync.ui.components.CoverPreset
+import androidx.compose.ui.layout.layout
 import com.openvibes.notessync.ui.components.HighlightedSnippetText
 import com.openvibes.notessync.ui.components.PagePickerDialog
 import com.openvibes.notessync.util.TimeUtil
@@ -97,6 +102,7 @@ fun EditorScreen(
     val clipboard = LocalClipboardManager.current
 
     var showEmojiPicker by remember { mutableStateOf(false) }
+    var showCoverPicker by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
@@ -113,6 +119,9 @@ fun EditorScreen(
     val fileTypes = remember { arrayOf("image/*", "application/pdf") }
     val pickFilesToUpload = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.uploadFiles(context.contentResolver, uris)
+    }
+    val pickCoverPicture = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.uploadCover(context.contentResolver, uri)
     }
     val pickFileToImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importText(context.contentResolver, uri)
@@ -395,14 +404,30 @@ fun EditorScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Header: Icon + Large Title + Meta
+            // Header: Cover + Icon + Large Title + Meta
             item(key = "page-header") {
+                val cover = Cover.parse(page.cover)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (cover != null) {
+                        // Edge to edge: undo the list's 20 dp side and 14 dp top padding.
+                        CoverBanner(
+                            cover = cover,
+                            onClick = { showCoverPicker = true },
+                            modifier = Modifier.layout { measurable, constraints ->
+                                val side = 20.dp.roundToPx()
+                                val top = 14.dp.roundToPx()
+                                val w = constraints.maxWidth + side * 2
+                                val p = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+                                layout(constraints.maxWidth, (p.height - top).coerceAtLeast(0)) { p.place(-side, -top) }
+                            },
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -421,6 +446,20 @@ fun EditorScreen(
                                     vertical = 5.dp,
                                 ),
                             )
+                        }
+                        if (cover == null) {
+                            Surface(
+                                onClick = { viewModel.setCover(Cover(Cover.Source.Preset(CoverPreset.suggested(page.id).name)).raw) },
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Text(
+                                    text = "Add cover",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
                         }
                         Text(
                             text = buildString {
@@ -673,6 +712,21 @@ fun EditorScreen(
                 Spacer(Modifier.height(36.dp))
             }
         }
+    }
+
+    if (showCoverPicker) {
+        CoverPickerSheet(
+            current = Cover.parse(state.page?.cover),
+            onSelect = { raw ->
+                viewModel.setCover(raw)
+                if (raw == null || Cover.parse(raw)?.isPicture != true) showCoverPicker = false
+            },
+            onUploadPicture = {
+                showCoverPicker = false
+                pickCoverPicture.launch(arrayOf("image/*"))
+            },
+            onDismiss = { showCoverPicker = false },
+        )
     }
 
     if (showEmojiPicker) {

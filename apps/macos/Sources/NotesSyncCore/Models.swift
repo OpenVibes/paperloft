@@ -8,6 +8,8 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
     public var parentId: String?
     public var title: String
     public var icon: String?
+    /// The banner across the top of the page (see `Cover`), or nil.
+    public var cover: String?
     public var content: String
     public var sortOrder: Double
     public var isFavorite: Bool
@@ -23,6 +25,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
         parentId: String? = nil,
         title: String = "",
         icon: String? = nil,
+        cover: String? = nil,
         content: String = "",
         sortOrder: Double = 0,
         isFavorite: Bool = false,
@@ -37,6 +40,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
         self.parentId = parentId
         self.title = title
         self.icon = icon
+        self.cover = cover
         self.content = content
         self.sortOrder = sortOrder
         self.isFavorite = isFavorite
@@ -52,7 +56,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
     public static func newID() -> String { UUID().uuidString.lowercased() }
 
     enum CodingKeys: String, CodingKey {
-        case id, parentId, title, icon, content, sortOrder, isFavorite, createdAt, updatedAt
+        case id, parentId, title, icon, cover, content, sortOrder, isFavorite, createdAt, updatedAt
         case deletedAt, purged, rev, seq
     }
 
@@ -62,6 +66,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
         parentId = try c.decodeIfPresent(String.self, forKey: .parentId)?.lowercased()
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
         sortOrder = try c.decodeIfPresent(Double.self, forKey: .sortOrder) ?? 0
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
@@ -79,6 +84,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
         try c.encode(parentId, forKey: .parentId)
         try c.encode(title, forKey: .title)
         try c.encode(icon, forKey: .icon)
+        try c.encode(cover, forKey: .cover)
         try c.encode(content, forKey: .content)
         try c.encode(sortOrder, forKey: .sortOrder)
         try c.encode(isFavorite, forKey: .isFavorite)
@@ -176,6 +182,7 @@ public struct PushChange: Codable, Sendable, Equatable {
     public var parentId: String?
     public var title: String
     public var icon: String?
+    public var cover: String?
     public var content: String
     public var sortOrder: Double
     public var isFavorite: Bool
@@ -191,6 +198,7 @@ public struct PushChange: Codable, Sendable, Equatable {
         parentId = p.parentId
         title = p.title
         icon = p.icon
+        cover = p.cover
         content = p.content
         sortOrder = p.sortOrder
         isFavorite = p.isFavorite
@@ -201,7 +209,7 @@ public struct PushChange: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, baseRev, parentId, title, icon, content, sortOrder, isFavorite, createdAt, updatedAt
+        case id, baseRev, parentId, title, icon, cover, content, sortOrder, isFavorite, createdAt, updatedAt
         case deletedAt, purged
     }
 
@@ -213,6 +221,7 @@ public struct PushChange: Codable, Sendable, Equatable {
         try c.encode(parentId, forKey: .parentId)
         try c.encode(title, forKey: .title)
         try c.encode(icon, forKey: .icon)
+        try c.encode(cover, forKey: .cover)
         try c.encode(content, forKey: .content)
         try c.encode(sortOrder, forKey: .sortOrder)
         try c.encode(isFavorite, forKey: .isFavorite)

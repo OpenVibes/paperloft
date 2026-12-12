@@ -711,6 +711,29 @@ class EditorViewModel(
         viewModelScope.launch { container.pageRepository.setIcon(pageId, icon) }
     }
 
+    fun setCover(cover: String?) {
+        viewModelScope.launch { container.pageRepository.setCover(pageId, cover) }
+    }
+
+    /** Uploads one picture and makes it the page's cover. */
+    fun uploadCover(resolver: ContentResolver, uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(fileJob = "Uploading cover…") }
+            try {
+                val f = PreparedFile.load(resolver, uri)
+                val up = container.apiClient.uploadFile(f.bytes, f.filename, f.mimeType)
+                container.fileCache.store(up.id, f.bytes)
+                container.pageRepository.setCover(pageId, "nsfile://${up.id}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { it.copy(fileMessage = describe(e, "upload the cover")) }
+            } finally {
+                _uiState.update { it.copy(fileJob = null) }
+            }
+        }
+    }
+
     fun toggleFavorite() {
         viewModelScope.launch { container.pageRepository.toggleFavorite(pageId) }
     }

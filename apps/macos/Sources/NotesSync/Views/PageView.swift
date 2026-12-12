@@ -1,34 +1,49 @@
 import SwiftUI
 import NotesSyncCore
 
-/// The open page: banners, icon + title, the block editor, sub-pages.
+/// The open page: notices, the cover, icon + title, the block editor, sub-pages.
 struct PageView: View {
     @Environment(AppModel.self) private var app
     let page: LocalPage
 
     var body: some View {
+        let cover = Cover(page.page.cover)
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    banners
-                    PageHeader(page: page)
-                        .padding(.top, 52)
-                        .padding(.bottom, 14)
-                    BlockEditorView(editor: app.editor)
-                    SubPagesSection(page: page)
-                        .padding(.top, 28)
-                    Color.clear
-                        .frame(height: 240)
-                        .contentShape(Rectangle())
-                        .onTapGesture { app.editor.focusEnd() }
+                VStack(spacing: 0) {
+                    if hasNotices {
+                        banners
+                            .frame(maxWidth: Theme.editorMaxWidth, alignment: .leading)
+                            .padding(.horizontal, 48)
+                            .padding(.bottom, cover == nil ? 0 : 14)
+                    }
+                    if let cover {
+                        CoverBanner(page: page, cover: cover)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageHeader(page: page, hasCover: cover != nil)
+                            .padding(.top, cover == nil ? 52 : (page.page.icon == nil ? 22 : -42))
+                            .padding(.bottom, 14)
+                        BlockEditorView(editor: app.editor)
+                        SubPagesSection(page: page)
+                            .padding(.top, 28)
+                        Color.clear
+                            .frame(height: 240)
+                            .contentShape(Rectangle())
+                            .onTapGesture { app.editor.focusEnd() }
+                    }
+                    .frame(maxWidth: Theme.editorMaxWidth, alignment: .leading)
+                    .padding(.horizontal, 48)
                 }
-                .frame(maxWidth: Theme.editorMaxWidth, alignment: .leading)
-                .padding(.horizontal, 48)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private var hasNotices: Bool {
+        app.editor.readOnly || page.page.isConflictCopy || page.syncErrorDisplay != nil
     }
 
     @ViewBuilder
@@ -77,24 +92,16 @@ struct PageView: View {
 private struct PageHeader: View {
     @Environment(AppModel.self) private var app
     let page: LocalPage
+    let hasCover: Bool
     @State private var hovering = false
     @State private var showPicker = false
+    @State private var showIconPickerFromRow = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
+            if let icon = page.page.icon {
                 Button { showPicker = true } label: {
-                    if let icon = page.page.icon {
-                        Text(icon).font(.system(size: 64)).frame(height: 76)
-                    } else {
-                        Label("Add icon", systemImage: "face.smiling")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
-                            .opacity(hovering ? 1 : 0)
-                            .frame(height: 30)
-                    }
+                    Text(icon).font(.system(size: 64)).frame(height: 76)
                 }
                 .buttonStyle(.plain)
                 .disabled(app.editor.readOnly)
@@ -103,7 +110,23 @@ private struct PageHeader: View {
                     EmojiPicker(current: page.page.icon) { app.setIcon(page.id, $0); showPicker = false }
                 }
                 .accessibilityLabel("Page icon")
-                Spacer()
+            }
+            if !app.editor.readOnly && (page.page.icon == nil || !hasCover) {
+                HStack(spacing: 4) {
+                    if page.page.icon == nil {
+                        HeaderAction(title: "Add icon", systemImage: "face.smiling") { showIconPickerFromRow = true }
+                            .popover(isPresented: $showIconPickerFromRow, arrowEdge: .bottom) {
+                                EmojiPicker(current: nil) { app.setIcon(page.id, $0); showIconPickerFromRow = false }
+                            }
+                    }
+                    if !hasCover {
+                        HeaderAction(title: "Add cover", systemImage: "photo") {
+                            app.setCover(page.id, Cover(source: .preset(CoverPreset.suggested(for: page.id).name)).raw)
+                        }
+                    }
+                }
+                .frame(height: 30)
+                .opacity(hovering || showIconPickerFromRow ? 1 : 0)
             }
             BlockTextView(editor: app.editor, blockID: nil, kind: .heading(1), text: app.editor.title,
                           placeholder: "Untitled", alwaysShowPlaceholder: true, editable: !app.editor.readOnly,
@@ -112,6 +135,25 @@ private struct PageHeader: View {
                 .accessibilityLabel("Page title")
         }
         .onHover { hovering = $0 }
+    }
+}
+
+private struct HeaderAction: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(hover ? 0.08 : 0.0001)))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
     }
 }
 

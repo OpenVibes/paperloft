@@ -18,6 +18,7 @@ class FieldSnapshot:
     is_favorite: bool
     deleted_at: datetime | None
     purged: bool
+    cover: str | None = None
 
 
 def _norm_value(val: Any) -> Any:
@@ -48,6 +49,7 @@ def merge_scalar_fields(
         "is_favorite",
         "deleted_at",
         "purged",
+        "cover",
     ):
         base_val = getattr(base, field)
         server_val = getattr(server, field)

@@ -1,0 +1,363 @@
+import AppKit
+import SwiftUI
+import NotesSyncCore
+
+// MARK: - Model actions
+
+extension AppModel {
+    func setCover(_ id: String, _ cover: String?) {
+        store.setCover(id: id, cover)
+        coordinator?.noteLocalEdit()
+    }
+
+    /// "Upload" in the cover picker: pick one picture, upload it, make it the cover.
+    func chooseCoverPicture(for pageID: String) {
+        guard let api, isLoggedIn else { showToast("Sign in to a server to upload a cover."); return }
+        let panel = NSOpenPanel()
+        panel.title = "Choose a cover picture"
+        panel.prompt = "Use as cover"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { @MainActor in
+            fileJob = "Uploading cover…"
+            defer { fileJob = nil }
+            do {
+                let f = try PreparedFile.load(url)
+                let up = try await api.uploadFile(f.data, filename: f.filename, mimeType: f.mimeType)
+                await FileCache.shared.store(f.data, id: up.id)
+                setCover(pageID, Cover(source: .file(up.id)).raw)
+            } catch {
+                showToast(Self.describe(error, verb: "upload \(url.lastPathComponent)"))
+            }
+        }
+    }
+}
+
+// MARK: - Drawing
+
+extension CoverPreset {
+    var gradient: LinearGradient {
+        let cs = colors.map { Color(rgb: $0) }
+        return LinearGradient(colors: cs.count == 1 ? [cs[0], cs[0]] : cs, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+extension Color {
+    init(rgb: UInt32) {
+        self.init(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255,
+                  blue: Double(rgb & 0xFF) / 255, opacity: 1)
+    }
+}
+
+/// Pictures for covers: uploaded files through `FileCache`, web pictures through URLSession.
+@MainActor
+final class CoverImages {
+    static let shared = CoverImages()
+    private let memory = NSCache<NSString, NSImage>()
+
+    func cached(_ key: String) -> NSImage? { memory.object(forKey: key as NSString) }
+
+    func load(_ source: Cover.Source, api: APIClient?) async -> NSImage? {
+        let key: String
+        switch source {
+        case .preset: return nil
+        case .file(let id): key = id
+        case .url(let u): key = u
+        }
+        if let img = cached(key) { return img }
+        let data: Data?
+        switch source {
+        case .file(let id):
+            if let local = await FileCache.shared.cachedData(id: id) {
+                data = local
+            } else if let api {
+                data = try? await FileCache.shared.data(id: id, api: api)
+            } else {
+                data = nil
+            }
+        case .url(let u):
+            guard let url = URL(string: u) else { return nil }
+            data = try? await URLSession.shared.data(from: url).0
+        case .preset:
+            data = nil
+        }
+        guard let data, let img = NSImage(data: data) else { return nil }
+        memory.setObject(img, forKey: key as NSString)
+        return img
+    }
+}
+
+/// The banner at the top of a page: a preset fill or a picture cropped to the banner, with
+/// Change / Reposition / Remove on hover.
+struct CoverBanner: View {
+    @Environment(AppModel.self) private var app
+    let page: LocalPage
+    let cover: Cover
+    static let height: CGFloat = 248
+
+    @State private var image: NSImage?
+    @State private var failed = false
+    @State private var hovering = false
+    @State private var showPicker = false
+    @State private var repositioning = false
+    @State private var draftY: Double = 50
+    @State private var dragStartY: Double?
+
+    private var shownY: Double { repositioning ? draftY : cover.y }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                fill(size: geo.size)
+                if repositioning {
+                    Text("Drag the picture to reposition")
+                        .font(.callout.weight(.medium))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(.black.opacity(0.55)))
+                        .foregroundStyle(.white)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            .contentShape(Rectangle())
+            .gesture(repositioning ? dragGesture(size: geo.size) : nil)
+            .overlay(alignment: .bottom) { controls }
+        }
+        .frame(height: Self.height)
+        .onHover { hovering = $0 }
+        .task(id: cover.source) { await loadPicture() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Page cover")
+    }
+
+    @ViewBuilder
+    private func fill(size: CGSize) -> some View {
+        switch cover.source {
+        case .preset:
+            Rectangle().fill((cover.preset ?? CoverPreset.named("gray")).gradient)
+        case .file, .url:
+            if let image {
+                let h = pictureHeight(image, width: size.width, banner: size.height)
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: max(size.width, size.height * aspect(image)), height: h)
+                    .offset(y: (h - size.height) * (0.5 - shownY / 100))
+                    .frame(width: size.width, height: size.height)
+            } else {
+                Rectangle().fill(Color.primary.opacity(0.06))
+                    .overlay {
+                        if failed {
+                            Label("Cover picture could not be loaded", systemImage: "photo.badge.exclamationmark")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+            }
+        }
+    }
+
+    private func aspect(_ img: NSImage) -> CGFloat {
+        img.size.width > 0 ? img.size.width / img.size.height : 1
+    }
+
+    private func pictureHeight(_ img: NSImage, width: CGFloat, banner: CGFloat) -> CGFloat {
+        max(banner, width / aspect(img))
+    }
+
+    private func dragGesture(size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { v in
+                let start = dragStartY ?? draftY
+                if dragStartY == nil { dragStartY = start }
+                guard let image else { return }
+                let travel = pictureHeight(image, width: size.width, banner: size.height) - size.height
+                guard travel > 1 else { return }
+                draftY = min(100, max(0, start - Double(v.translation.height / travel) * 100))
+            }
+            .onEnded { _ in dragStartY = nil }
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        if !app.editor.readOnly {
+            HStack(spacing: 6) {
+                Spacer()
+                if repositioning {
+                    CoverButton(title: "Save position") {
+                        var c = cover
+                        c.y = draftY
+                        app.setCover(page.id, c.raw)
+                        repositioning = false
+                    }
+                    CoverButton(title: "Cancel") { repositioning = false }
+                } else {
+                    CoverButton(title: "Change cover") { showPicker = true }
+                        .popover(isPresented: $showPicker, arrowEdge: .bottom) {
+                            CoverPicker(page: page) { showPicker = false }
+                        }
+                    if cover.isPicture, image != nil {
+                        CoverButton(title: "Reposition") {
+                            draftY = cover.y
+                            repositioning = true
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: Theme.editorMaxWidth)
+            .padding(.horizontal, 48)
+            .padding(.bottom, 12)
+            .opacity(hovering || repositioning || showPicker ? 1 : 0)
+            .animation(.easeOut(duration: 0.12), value: hovering)
+        }
+    }
+
+    private func loadPicture() async {
+        failed = false
+        guard cover.isPicture else { image = nil; return }
+        let key: String? = {
+            switch cover.source {
+            case .file(let id): return id
+            case .url(let u): return u
+            case .preset: return nil
+            }
+        }()
+        if let key, let hit = CoverImages.shared.cached(key) { image = hit; return }
+        image = nil
+        image = await CoverImages.shared.load(cover.source, api: app.api)
+        failed = image == nil
+    }
+}
+
+private struct CoverButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.regularMaterial))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Picker
+
+/// "Change cover": the built-in colours and gradients, a picture from disk, or a link.
+struct CoverPicker: View {
+    @Environment(AppModel.self) private var app
+    let page: LocalPage
+    let done: () -> Void
+
+    enum Tab: String, CaseIterable { case gallery = "Gallery", upload = "Upload", link = "Link" }
+    @State private var tab: Tab = .gallery
+    @State private var link = ""
+    @State private var linkError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Picker("", selection: $tab) {
+                    ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 240)
+                Spacer()
+                if page.page.cover != nil {
+                    Button("Remove") { app.setCover(page.id, nil); done() }.controlSize(.small)
+                }
+            }
+            switch tab {
+            case .gallery: gallery
+            case .upload: upload
+            case .link: linkTab
+            }
+        }
+        .padding(14)
+        .frame(width: 440)
+    }
+
+    private var current: String? { Cover(page.page.cover)?.preset?.name }
+
+    private var gallery: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            section("Colours", CoverPreset.solids)
+            section("Gradients", CoverPreset.gradients)
+        }
+    }
+
+    private func section(_ title: String, _ presets: [CoverPreset]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 8), count: 4), alignment: .leading, spacing: 8) {
+                ForEach(presets) { p in
+                    Button {
+                        app.setCover(page.id, Cover(source: .preset(p.name)).raw)
+                        done()
+                    } label: {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(p.gradient)
+                            .frame(width: 96, height: 52)
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
+                                current == p.name ? Theme.accent : Color.primary.opacity(0.08),
+                                lineWidth: current == p.name ? 2 : 1))
+                    }
+                    .buttonStyle(.plain)
+                    .help(p.label)
+                    .accessibilityLabel("\(p.label) cover")
+                }
+            }
+        }
+    }
+
+    private var upload: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                done()
+                app.chooseCoverPicture(for: page.id)
+            } label: {
+                Label("Choose a picture…", systemImage: "photo.on.rectangle")
+                    .frame(maxWidth: .infinity)
+            }
+            .controlSize(.large)
+            Text("Wide pictures work best, at least 1500 pixels across. You can drag it into place afterwards with Reposition.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var linkTab: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("Paste an image link…", text: $link)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(useLink)
+                Button("Use link", action: useLink).disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if let linkError {
+                Text(linkError).font(.caption).foregroundStyle(.red)
+            } else {
+                Text("Works with any picture on the web.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func useLink() {
+        let t = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let c = Cover(t), case .url = c.source, URL(string: t)?.host != nil else {
+            linkError = "That is not an http(s) link."
+            return
+        }
+        app.setCover(page.id, c.raw)
+        done()
+    }
+}

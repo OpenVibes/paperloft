@@ -58,6 +58,7 @@ also a normal page with its own content, like Notion).
   "parent_id": null,
   "title": "Project ideas",
   "icon": "💡",
+  "cover": "preset:dusk",
   "content": "# Ideas\n\n- [ ] Ship v1\n",
   "sort_order": 1024.0,
   "is_favorite": false,
@@ -76,6 +77,7 @@ also a normal page with its own content, like Notion).
 | `parent_id` | uuid \| null | null = top level. Must not create a cycle (server rejects with `invalid_request`). |
 | `title` | string | may be empty (apps show "Untitled") |
 | `icon` | string \| null | one emoji, or null |
+| `cover` | string \| null | the banner across the top of the page (since 0.3.0), see below |
 | `content` | string | Markdown, see §3. Does **not** repeat the title. |
 | `sort_order` | number (double) | order among siblings, ascending. Insert between a and b: `(a+b)/2`; append: `last + 1024`; first: `first - 1024`. Ties break by `created_at`, then `id`. |
 | `is_favorite` | bool | shown in the Favorites section |
@@ -85,6 +87,23 @@ also a normal page with its own content, like Notion).
 | `purged` | bool | true = permanently deleted tombstone (title/content emptied). Clients delete it locally. Never un-purged. |
 | `rev` | int | server revision of this page, starts at 1, +1 for every accepted change. `0` on the client means "never synced". |
 | `seq` | int | server-global change sequence number of the latest change to this page. Only the server sets it; clients store the highest one they have seen as their sync cursor. |
+
+**Covers.** `cover` is one of
+- `preset:<name>`: a built-in fill. Colours: `gray` #E4E3E0, `brown` #EADBD1, `orange` #F8DCC4,
+  `yellow` #FBEBB8, `green` #D5EAD6, `blue` #D2E3F1, `purple` #E3D9F0, `pink` #F4DCE6, `red` #F6D6D2.
+  Gradients (top-left to bottom-right): `loft` #2A3BD6→#5B7CF5, `highlighter` #FFE14D→#FFB648,
+  `dusk` #2A3BD6→#D14D8A, `sea` #0F7C8C→#3B5BDB, `meadow` #2F9E6B→#B8D96A, `ember` #D9482B→#F2A93B,
+  `night` #14182B→#2E3560, `sand` #EFE6D2→#D9C7A3. Apps draw a name they do not know as `gray`.
+- `nsfile://<id>`: an uploaded picture (§6.6).
+- an `http://` or `https://` picture URL.
+
+Any of them may end in `#y=<0-100>`: the part of a picture that shows when it is cropped to the banner
+(0 = top, 50 = middle, the default, 100 = bottom). Max 2048 characters; anything else is rejected with
+`invalid_request`. "Add cover" in the apps picks a gradient from the page id (the same hash on every app).
+
+Compatibility: a pushed change **without** a `cover` key (apps before 0.3.0) keeps the server's cover;
+`null` or `""` removes it. Apps that add the field pull everything again once (cursor back to 0), because
+pages pulled by the older version lost their cover.
 
 The server additionally keeps (not on the wire): owner `user_id`, full revision history
 (`page_revisions`: id, rev, all fields, `device_id`, `source` = `app|mcp|ai|api`, `created_at`),
@@ -218,7 +237,7 @@ Per account: `cursor` = highest `seq` received (start at 0), and a stable `devic
 {
   "device_id": "…",
   "changes": [
-    { "id": "…", "base_rev": 3, "parent_id": null, "title": "…", "icon": null,
+    { "id": "…", "base_rev": 3, "parent_id": null, "title": "…", "icon": null, "cover": null,
       "content": "…", "sort_order": 1024.0, "is_favorite": false,
       "created_at": "…", "updated_at": "…", "deleted_at": null, "purged": false }
   ]
@@ -358,9 +377,9 @@ all devices. Tools (all IDs are page UUIDs; outputs are concise text/Markdown so
 | `list_pages` | `parent_id?` (omit = top level), `include_trash?` | children with id, icon, title, child count, updated_at |
 | `get_page_tree` | `root_id?`, `max_depth?` (default 3) | indented outline of the hierarchy with ids |
 | `search_notes` | `query`, `mode?` (hybrid), `limit?` (10) | ranked results with page id, title, heading path, snippet |
-| `read_page` | `page_id`, `with_line_numbers?` (false) | title, icon, parent, rev, updated_at, children list, full Markdown content |
-| `create_page` | `title`, `content?`, `parent_id?`, `icon?` | creates; returns id and rev |
-| `update_page` | `page_id`, `title?`, `content?`, `icon?`, `is_favorite?`, `expected_rev?` | full replace of the given fields; if `expected_rev` is given and stale → error explaining the current rev |
+| `read_page` | `page_id`, `with_line_numbers?` (false) | title, icon, cover, parent, rev, updated_at, children list, full Markdown content |
+| `create_page` | `title`, `content?`, `parent_id?`, `icon?`, `cover?` | creates; returns id and rev |
+| `update_page` | `page_id`, `title?`, `content?`, `icon?`, `cover?` (`""` removes), `is_favorite?`, `expected_rev?` | full replace of the given fields; if `expected_rev` is given and stale → error explaining the current rev |
 | `edit_page` | `page_id`, `edits: [{old_text, new_text}]`, `expected_rev?` | exact find-and-replace edits applied in order; each `old_text` must match exactly once (else nothing is applied and the error says which edit failed and why) |
 | `append_to_page` | `page_id`, `content`, `under_heading?` | appends at the end, or at the end of the named section |
 | `move_page` | `page_id`, `new_parent_id?` (null = top level), `after_page_id?` | moves in the tree / reorders |
@@ -391,7 +410,7 @@ wide editor, a neutral palette with one accent, light and dark mode following th
    usable offline after the first login.
 2. **Sidebar**: Search, Favorites, the page tree (expand/collapse, drag to reorder/nest on macOS,
    long-press menu on Android), "+ New page", Trash, Settings, and a sync status line.
-3. **Editor**: emoji icon + big title, then a block editor over the §3 Markdown: Enter makes a new
+3. **Editor**: optional cover banner (gallery of presets, uploaded picture or link, reposition), emoji icon + big title, then a block editor over the §3 Markdown: Enter makes a new
    block (continuing lists/to-dos), Backspace at the start of an empty block removes it, Markdown
    shortcuts while typing (`# `, `- `, `1. `, `[] `, `> `, ```` ``` ````, `---`), a `/` slash menu to
    insert or turn into any block type, to-do checkboxes, inline formatting, page links. Sub-pages are

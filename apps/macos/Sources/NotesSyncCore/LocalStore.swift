@@ -35,7 +35,7 @@ public final class LocalStore: @unchecked Sendable {
     private var observers: [UUID: @Sendable (StoreChange) -> Void] = [:]
     public let path: String
 
-    public static let schemaVersion = 1
+    public static let schemaVersion = 2
 
     public init(path: String) throws {
         if path != ":memory:" {
@@ -70,6 +70,15 @@ public final class LocalStore: @unchecked Sendable {
         try db.exec("PRAGMA foreign_keys = ON")
         let version = try db.scalarInt("PRAGMA user_version")
         if version >= LocalStore.schemaVersion { return }
+        if version == 1 {
+            // 0.3.0 adds covers. Pull everything again: pages pulled before this version lost their cover.
+            try db.transaction {
+                try db.exec("ALTER TABLE pages ADD COLUMN cover TEXT")
+                try db.exec("DELETE FROM kv WHERE key = 'cursor'")
+                try db.exec("PRAGMA user_version = \(LocalStore.schemaVersion)")
+            }
+            return
+        }
         try db.transaction {
             try db.exec("""
                 CREATE TABLE IF NOT EXISTS pages (
@@ -79,6 +88,7 @@ public final class LocalStore: @unchecked Sendable {
                     title TEXT NOT NULL DEFAULT '',
                     icon TEXT,
                     content TEXT NOT NULL DEFAULT '',
+                    cover TEXT,
                     sort_order REAL NOT NULL DEFAULT 0,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
                     created_at INTEGER NOT NULL,
@@ -189,7 +199,7 @@ public final class LocalStore: @unchecked Sendable {
 
     private static let columns = """
         id, parent_id, title, icon, content, sort_order, is_favorite, created_at, updated_at, deleted_at, \
-        purged, rev, seq, base_rev, dirty, local_version, sync_error
+        purged, rev, seq, base_rev, dirty, local_version, sync_error, cover
         """
 
     private static func row(_ s: Statement) -> LocalPage {
@@ -198,24 +208,27 @@ public final class LocalStore: @unchecked Sendable {
             sortOrder: s.double(5), isFavorite: s.int(6) != 0, createdAt: Timestamp(millis: s.int(7)),
             updatedAt: Timestamp(millis: s.int(8)), deletedAt: s.optTimestamp(9), purged: s.int(10) != 0,
             rev: Int(s.int(11)), seq: Int(s.int(12)))
-        return LocalPage(page: page, baseRev: Int(s.int(13)), dirty: s.int(14) != 0, localVersion: Int(s.int(15)), syncError: s.optText(16))
+        var p = page
+        p.cover = s.optText(17)
+        return LocalPage(page: p, baseRev: Int(s.int(13)), dirty: s.int(14) != 0, localVersion: Int(s.int(15)), syncError: s.optText(16))
     }
 
     private func upsert(_ lp: LocalPage) throws {
         let p = lp.page
         try db.run("""
-            INSERT INTO pages (\(LocalStore.columns)) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO pages (\(LocalStore.columns)) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
               parent_id = excluded.parent_id, title = excluded.title, icon = excluded.icon,
               content = excluded.content, sort_order = excluded.sort_order, is_favorite = excluded.is_favorite,
               created_at = excluded.created_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at,
               purged = excluded.purged, rev = excluded.rev, seq = excluded.seq, base_rev = excluded.base_rev,
-              dirty = excluded.dirty, local_version = excluded.local_version, sync_error = excluded.sync_error
+              dirty = excluded.dirty, local_version = excluded.local_version, sync_error = excluded.sync_error,
+              cover = excluded.cover
             """, [
             .text(p.id), .opt(p.parentId), .text(p.title), .opt(p.icon), .text(p.content), .double(p.sortOrder),
             .bool(p.isFavorite), .int(p.createdAt.millis), .int(p.updatedAt.millis), .opt(p.deletedAt),
             .bool(p.purged), .int(Int64(p.rev)), .int(Int64(p.seq)), .int(Int64(lp.baseRev)), .bool(lp.dirty),
-            .int(Int64(lp.localVersion)), .opt(lp.syncError),
+            .int(Int64(lp.localVersion)), .opt(lp.syncError), .opt(p.cover),
         ])
     }
 
@@ -352,6 +365,9 @@ public final class LocalStore: @unchecked Sendable {
     public func setIcon(id: String, _ icon: String?) -> LocalPage? { update(id: id) { $0.icon = icon } }
 
     @discardableResult
+    public func setCover(id: String, _ cover: String?) -> LocalPage? { update(id: id) { $0.cover = cover } }
+
+    @discardableResult
     public func setFavorite(id: String, _ value: Bool) -> LocalPage? { update(id: id) { $0.isFavorite = value } }
 
     public func trash(id: String) {
@@ -410,6 +426,7 @@ public final class LocalStore: @unchecked Sendable {
                 lp.page.title = ""
                 lp.page.content = ""
                 lp.page.icon = nil
+                lp.page.cover = nil
                 lp.page.updatedAt = max(.now, lp.page.updatedAt)
                 lp.dirty = true
                 lp.localVersion += 1
@@ -461,7 +478,7 @@ public final class LocalStore: @unchecked Sendable {
             for p in all { if let pid = p.page.parentId { byParent[pid, default: []].append(p) } }
             func copy(_ p: LocalPage, parent: String?, title: String, sort: Double) -> LocalPage {
                 let now = Timestamp.now
-                let page = Page(parentId: parent, title: title, icon: p.page.icon, content: p.page.content, sortOrder: sort,
+                let page = Page(parentId: parent, title: title, icon: p.page.icon, cover: p.page.cover, content: p.page.content, sortOrder: sort,
                                 isFavorite: false, createdAt: now, updatedAt: now)
                 let lp = LocalPage(page: page, baseRev: 0, dirty: true, localVersion: 1)
                 try? upsert(lp)

@@ -42,6 +42,9 @@ data class PageEntity(
     val localVersion: Int,
     @ColumnInfo(name = "sync_error")
     val syncError: String?,
+    /** The banner across the top of the page (see [com.openvibes.notessync.ui.components.Cover]). */
+    @ColumnInfo(name = "cover")
+    val cover: String? = null,
 )
 
 @Fts4(contentEntity = PageEntity::class)
