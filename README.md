@@ -19,6 +19,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">Watch the 62-second launch film (MP4)</a>
+</p>
+
+<p align="center">
   <img src="site/images/mac-table.png" width="900" alt="Paperloft on a Mac: a Reading plan page with a table of four books and their pages, ratings and status, and the Ask AI panel answering which book to start with, as a small table with a cited source">
 </p>
 
