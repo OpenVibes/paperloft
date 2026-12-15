@@ -22,6 +22,7 @@
     <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="26" height="26">Paperloft</a>
     <nav aria-label="Main">
       <a href="./" aria-current="page">Home</a>
+      <a href="#film">Film</a>
       <a href="product.html">Product</a>
       <a href="readmes.html">README variants</a>
       <a class="gh" href="https://github.com/OpenVibes/paperloft">GitHub</a>
@@ -82,6 +83,35 @@
         </div>
       </div>
       <button class="replay" id="replay" type="button">Play again</button>
+    </div>
+  </section>
+
+  <section class="band film-band" id="film" aria-label="Paperloft launch film">
+    <div class="wrap">
+      <p class="film-kicker">Launch film</p>
+      <h2>Sixty seconds, start to sync.</h2>
+      <p class="intro">Writing offline on a Mac and phone, searching by meaning, and letting Claude edit a page over MCP.</p>
+      <figure class="film-sheet" id="film-sheet">
+        <div class="pane-bar">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>Paperloft · Launch film</span>
+          <span class="status">01:02 · Music only</span>
+        </div>
+        <div class="film-stage" id="film-stage">
+          <video id="film-video" controls preload="none" playsinline poster="assets/film-poster.jpg" width="1920" height="1080" aria-label="Paperloft launch film: sixty-two second music-only product demo">
+            <source src="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4" type="video/mp4">
+            <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">Watch the Paperloft launch film (MP4)</a>
+          </video>
+          <button class="film-play" id="film-play" type="button" aria-label="Play Paperloft launch film">
+            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M7.5 5.2v13.6a1 1 0 0 0 1.52.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 7.5 5.2Z"/></svg>
+          </button>
+        </div>
+        <figcaption class="film-cap">
+          <span>62 seconds, music only · Recorded on macOS and Android with demo notes.</span>
+          <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">Open MP4 ↗</a>
+        </figcaption>
+        <p class="film-err" id="film-err" hidden>Film isn’t online yet — <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">open Paperloft_demo.mp4 directly</a>.</p>
+      </figure>
     </div>
   </section>
 
@@ -229,6 +259,31 @@ docker compose up -d --build</pre></div></li>
   document.getElementById("replay").addEventListener("click", run);
   const io = new IntersectionObserver(e => { if (e[0].isIntersecting) { run(); io.disconnect(); } }, { threshold: 0.4 });
   io.observe(document.getElementById("stage"));
+
+  const filmSheet = document.getElementById("film-sheet");
+  const filmStage = document.getElementById("film-stage");
+  const filmVideo = document.getElementById("film-video");
+  const filmPlay = document.getElementById("film-play");
+  const filmErr = document.getElementById("film-err");
+  if (filmSheet && !reduce) {
+    filmSheet.classList.add("film-reveal");
+    const fio = new IntersectionObserver(e => {
+      if (e[0].isIntersecting) { filmSheet.classList.add("seen"); fio.disconnect(); }
+    }, { threshold: 0.12 });
+    fio.observe(filmSheet);
+  }
+  if (filmStage && filmVideo && filmPlay) {
+    const fail = () => { filmStage.classList.remove("playing"); if (filmErr) filmErr.hidden = false; };
+    filmPlay.addEventListener("click", () => {
+      if (filmErr) filmErr.hidden = true;
+      const p = filmVideo.play();
+      if (p && p.catch) p.catch(fail);
+    });
+    filmVideo.addEventListener("play", () => filmStage.classList.add("playing"));
+    filmVideo.addEventListener("ended", () => filmStage.classList.remove("playing"));
+    filmVideo.addEventListener("error", fail);
+    filmVideo.querySelector("source")?.addEventListener("error", fail);
+  }
 })();
 </script>
 </body>
