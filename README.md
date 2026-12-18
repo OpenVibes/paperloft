@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://openvibes.github.io/paperloft/"><b>Website</b></a> ·
+  <a href="https://paperloft.servewell.site/"><b>Website</b></a> ·
   <a href="https://github.com/OpenVibes/paperloft/releases/latest">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#connect-claude-mcp">Connect Claude</a> ·
