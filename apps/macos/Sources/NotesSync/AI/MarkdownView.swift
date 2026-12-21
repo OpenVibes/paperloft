@@ -145,11 +145,15 @@ struct ReadOnlyTable: View {
     private func cell(_ r: Int, _ c: Int, _ width: CGFloat) -> some View {
         let header = r < 0
         let a = table.align[c]
-        return Text(MarkdownView.attributed(table.cell(r, c)))
-            .font(.system(size: fontSize, weight: header ? .semibold : .regular))
-            .multilineTextAlignment(TableBlockView.textAlign(a))
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+        let box = table.checkbox(r, c)
+        return HStack(alignment: .top, spacing: 6) {
+            if let box { TableBlockView.checkboxImage(box.checked, size: fontSize) }
+            Text(MarkdownView.attributed(box?.label ?? table.cell(r, c)))
+                .font(.system(size: fontSize, weight: header ? .semibold : .regular))
+                .multilineTextAlignment(TableBlockView.textAlign(a))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
             .frame(maxWidth: .infinity, alignment: TableBlockView.frameAlign(a))
             .padding(.horizontal, 8)
             .padding(.vertical, 5)

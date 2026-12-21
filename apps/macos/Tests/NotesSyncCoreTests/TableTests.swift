@@ -68,4 +68,36 @@ final class TableTests: XCTestCase {
         XCTAssertEqual(t.header.first, "Scores")
         XCTAssertFalse(blocks[0].takesCaret)
     }
+
+    // MARK: Checkbox cells (same cases and expected text as Android's MarkdownTableTest and CONTRACT §3)
+
+    func testCheckboxCellsParse() {
+        XCTAssertEqual(CellCheckbox.parse("[ ]"), CellCheckbox(checked: false, label: ""))
+        XCTAssertEqual(CellCheckbox.parse("[x] Called"), CellCheckbox(checked: true, label: "Called"))
+        XCTAssertEqual(CellCheckbox.parse("[X]   **done** "), CellCheckbox(checked: true, label: "**done** "))
+        XCTAssertNil(CellCheckbox.parse("[x](https://x.example)"))
+        XCTAssertNil(CellCheckbox.parse("[ ]x"))
+        XCTAssertNil(CellCheckbox.parse("[y] no"))
+        XCTAssertNil(CellCheckbox.parse("Called [ ]"))
+        XCTAssertEqual(CellCheckbox(checked: true, label: "").text, "[x]")
+        XCTAssertEqual(CellCheckbox(checked: false, label: "a b").text, "[ ] a b")
+    }
+
+    func testCheckboxCellsToggleAndCanonicalText() throws {
+        var t = try XCTUnwrap(MarkdownTable.parse("| PG | Called |\n| --- | --- |\n| Rohan | [ ] |\n| Eshwar | [X] asked rate |\n| [ ] Head | x |"))
+        XCTAssertNil(MarkdownTable.parse("| [ ] | b |\n| --- | --- |\n| c | d |")?.checkbox(-1, 0))
+        t.toggleCheckbox(0, 1)
+        t.toggleCheckbox(1, 1)
+        t.toggleCheckbox(0, 0)  // not a checkbox: unchanged
+        t.setHasCheckbox(0, 0, true)
+        t.setHasCheckbox(2, 0, false)
+        t.setHasCheckbox(-1, 0, true)  // the header never gets one
+        XCTAssertEqual(t.serialize(), """
+        | PG        | Called         |
+        | --------- | -------------- |
+        | [ ] Rohan | [x]            |
+        | Eshwar    | [ ] asked rate |
+        | Head      | x              |
+        """)
+    }
 }

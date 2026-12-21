@@ -7,7 +7,7 @@ import NotesSyncCore
 /// so it needs no screen-recording permission.
 ///
 /// `NOTESSYNC_SNAPSHOT_SCENE` picks what to show: `page` (default), `ai`, `switcher`, `trash`,
-/// `table`, `table-select` (cells selected), `login`, `slash`, `mobile` (narrow window), `cover`
+/// `table`, `table-select` (cells selected), `table-check` (a checkbox ticked, a checkbox column made), `login`, `slash`, `mobile` (narrow window), `cover`
 /// (a gradient cover), `cover-<preset>`, `cover-photo` (a picture cover).
 enum Snapshot {
     static var path: String? { ProcessInfo.processInfo.environment["NOTESSYNC_SNAPSHOT"] }
@@ -110,6 +110,12 @@ enum Snapshot {
             window.setContentSize(size)
             window.center()
             try? await Task.sleep(for: .milliseconds(1200))
+            if scene == "table-check", let view = window.contentView.flatMap(findCell), let c = view.controller {
+                // Ticks the third book and makes the Rating column a checkbox column, as clicks would.
+                c.toggleCheckbox(CellID(row: 2, col: 4))
+                c.checkboxColumn(2)
+                try? await Task.sleep(for: .milliseconds(600))
+            }
             if scene == "table-select", let view = window.contentView.flatMap(findCell), let c = view.controller {
                 c.select(from: CellID(row: 0, col: 0), to: CellID(row: 1, col: 2))
                 try? await Task.sleep(for: .milliseconds(600))
@@ -170,12 +176,12 @@ enum Snapshot {
         _ = page("Reading plan", icon: "📊", content: """
         Books for this quarter, with a target week for each.
 
-        | Book | Pages | Rating | Status |
-        |---|---:|:---:|---|
-        | *Designing Data-Intensive Applications* | 616 | 5 | Reading, chapter 5 of 12 |
-        | *The Pragmatic Programmer* | 352 | 5 | ==✅ Done== |
-        | **A Philosophy of Software Design** | 190 | 4 | [Next: start week 3]{.blue} → |
-        | `Crafting Interpreters` | 640 | 4 | Later |
+        | Book | Pages | Rating | Status | Owned |
+        |---|---:|:---:|---|---|
+        | *Designing Data-Intensive Applications* | 616 | 5 | Reading, chapter 5 of 12 | [x] |
+        | *The Pragmatic Programmer* | 352 | 5 | ==✅ Done== | [x] borrowed |
+        | **A Philosophy of Software Design** | 190 | 4 | [Next: start week 3]{.blue} → | [ ] |
+        | `Crafting Interpreters` | 640 | 4 | Later | [ ] free online |
 
         Type `/table` for a new one, or ask AI to make one.
 

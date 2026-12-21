@@ -3,6 +3,7 @@ package com.openvibes.notessync.ui.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +25,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +61,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.openvibes.notessync.markdown.CellCheckbox
 import com.openvibes.notessync.markdown.MarkdownTable
 import kotlin.math.min
 
@@ -65,6 +69,8 @@ import kotlin.math.min
  * A pipe table drawn as a grid. Read-only in AI answers; in the editor ([editable]) a tap edits a
  * cell, the keyboard's Next key moves to the next cell (adding a row after the last one), and a long
  * press opens row and column actions. Every finished cell edit calls [onChange] with the new table.
+ * A body cell starting with `[ ]` or `[x]` shows a checkbox (CONTRACT §3): tapping the box ticks it,
+ * tapping the text edits only the label.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -93,20 +99,37 @@ fun TableGrid(
     var menuFor by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
 
+    /** The cell's text for what the field holds: a checkbox cell's field holds only its label. */
+    fun composed(row: Int, col: Int, source: MarkdownTable = table): String =
+        source.checkbox(row, col)?.let { CellCheckbox(it.checked, draft.text.trimStart()).text } ?: draft.text
+
+    /** The table with the cell being edited written in. */
+    fun committed(): MarkdownTable {
+        val e = editing ?: return table
+        val text = composed(e.first, e.second)
+        return if (table.cell(e.first, e.second) != text) table.withCell(e.first, e.second, text) else table
+    }
+
     fun commit() {
-        val e = editing ?: return
-        if (table.cell(e.first, e.second) != draft.text) onChange(table.withCell(e.first, e.second, draft.text))
+        val t = committed()
+        if (t != table) onChange(t)
     }
 
     fun begin(row: Int, col: Int, source: MarkdownTable = table) {
-        val text = source.cell(row, col)
+        val text = source.checkbox(row, col)?.label ?: source.cell(row, col)
         draft = TextFieldValue(text, TextRange(text.length))
         editing = row to col
     }
 
+    /** Ticks a box; the cell being typed in keeps its caret when it is the one ticked. */
+    fun toggle(row: Int, col: Int) {
+        onChange(committed().withCheckboxToggled(row, col))
+        if (editing != (row to col)) editing = null
+    }
+
     fun next(row: Int, col: Int) {
-        commit()
-        var t = if (table.cell(row, col) != draft.text) table.withCell(row, col, draft.text) else table
+        var t = committed()
+        if (t != table) onChange(t)
         var r = row
         var c = col + 1
         if (c >= t.columnCount) { c = 0; r += 1 }
@@ -119,10 +142,16 @@ fun TableGrid(
 
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val boxSize = if (compact) 18.dp else 20.dp
+    val boxGap = 6.dp
     val natural: List<Dp> = remember(table, compact) {
         (0 until table.columnCount).map { c ->
             var px = measurer.measure(table.header[c], headerStyle).size.width
-            for (r in table.rows) px = maxOf(px, measurer.measure(r[c], baseStyle).size.width)
+            for (r in table.rows) {
+                val box = CellCheckbox.parse(r[c])
+                val extra = if (box != null) with(density) { (boxSize + boxGap).roundToPx() } else 0
+                px = maxOf(px, measurer.measure(box?.label ?: r[c], baseStyle).size.width + extra)
+            }
             val w = with(density) { px.toDp() } + padH * 2 + 2.dp
             w.coerceIn(minCol, maxCol)
         }
@@ -178,42 +207,57 @@ fun TableGrid(
                                         )
                                         .padding(horizontal = padH, vertical = padV),
                                 ) {
-                                    if (editing == (r to c)) {
-                                        val focus = remember { FocusRequester() }
-                                        // onFocusChanged reports "not focused" once when the field first
-                                        // appears; only a real focus loss ends the edit.
-                                        var hadFocus by remember(r, c) { mutableStateOf(false) }
-                                        LaunchedEffect(r, c) { focus.requestFocus() }
-                                        BasicTextField(
-                                            value = draft,
-                                            onValueChange = { draft = it.copy(text = it.text.replace("\n", " ")) },
-                                            textStyle = style,
-                                            cursorBrush = SolidColor(accent),
-                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                            keyboardActions = KeyboardActions(onNext = { next(r, c) }),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .focusRequester(focus)
-                                                .onFocusChanged { f ->
-                                                    if (f.isFocused) {
-                                                        hadFocus = true
-                                                    } else if (hadFocus && editing == (r to c)) {
-                                                        commit(); editing = null
-                                                    }
-                                                },
-                                        )
-                                    } else {
-                                        Text(
-                                            text = buildInlineMarkdownAnnotatedString(table.cell(r, c), onOpenPage),
-                                            style = style,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
+                                    val box = table.checkbox(r, c)
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        if (box != null) {
+                                            Icon(
+                                                if (box.checked) Icons.Filled.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                                                contentDescription = if (box.checked) "Checked" else "Not checked",
+                                                tint = if (box.checked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier
+                                                    .padding(top = 1.dp)
+                                                    .size(boxSize)
+                                                    .then(if (editable) Modifier.clickable { toggle(r, c) } else Modifier),
+                                            )
+                                            Spacer(Modifier.width(boxGap))
+                                        }
+                                        if (editing == (r to c)) {
+                                            val focus = remember { FocusRequester() }
+                                            // onFocusChanged reports "not focused" once when the field first
+                                            // appears; only a real focus loss ends the edit.
+                                            var hadFocus by remember(r, c) { mutableStateOf(false) }
+                                            LaunchedEffect(r, c) { focus.requestFocus() }
+                                            BasicTextField(
+                                                value = draft,
+                                                onValueChange = { draft = it.copy(text = it.text.replace("\n", " ")) },
+                                                textStyle = style,
+                                                cursorBrush = SolidColor(accent),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                                keyboardActions = KeyboardActions(onNext = { next(r, c) }),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusRequester(focus)
+                                                    .onFocusChanged { f ->
+                                                        if (f.isFocused) {
+                                                            hadFocus = true
+                                                        } else if (hadFocus && editing == (r to c)) {
+                                                            commit(); editing = null
+                                                        }
+                                                    },
+                                            )
+                                        } else {
+                                            Text(
+                                                text = buildInlineMarkdownAnnotatedString(box?.label ?: table.cell(r, c), onOpenPage),
+                                                style = style,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
                                     }
                                     DropdownMenu(expanded = menuFor == (r to c), onDismissRequest = { menuFor = null }) {
                                         @Composable
                                         fun act(label: String, change: (MarkdownTable) -> MarkdownTable) =
                                             DropdownMenuItem(text = { Text(label) }, onClick = {
-                                                menuFor = null; commit(); editing = null; onChange(change(table))
+                                                menuFor = null; val t = committed(); editing = null; onChange(change(t))
                                             })
                                         if (r >= 0) act("Insert row above") { it.withRowInserted(r) }
                                         act("Insert row below") { it.withRowInserted(r + 1) }
@@ -222,6 +266,17 @@ fun TableGrid(
                                         act("Insert column left") { it.withColumnInserted(c) }
                                         act("Insert column right") { it.withColumnInserted(c + 1) }
                                         if (table.columnCount > 1) act("Delete column") { it.withColumnRemoved(c) }
+                                        HorizontalDivider()
+                                        if (r >= 0) {
+                                            if (box != null) act("Remove checkbox") { it.withCheckbox(r, c, false) }
+                                            else act("Add checkbox") { it.withCheckbox(r, c, true) }
+                                        }
+                                        if (table.rows.isNotEmpty()) {
+                                            val all = table.rows.indices.all { table.checkbox(it, c) != null }
+                                            act(if (all) "Remove checkbox column" else "Make checkbox column") { t ->
+                                                t.rows.indices.fold(t) { acc, i -> acc.withCheckbox(i, c, !all) }
+                                            }
+                                        }
                                         HorizontalDivider()
                                         act("Align left") { it.withAlign(c, MarkdownTable.Align.LEFT) }
                                         act("Align center") { it.withAlign(c, MarkdownTable.Align.CENTER) }

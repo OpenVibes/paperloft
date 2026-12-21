@@ -204,19 +204,59 @@ final class TableController {
 
     // MARK: Changing the selected cells
 
-    private func change(_ name: String, _ edit: (String) -> String) {
+    /// Changes the text of every selected cell; a checkbox cell's change goes to its label, so bold or a
+    /// color never swallows the box. `keepCheckbox: false` changes the whole cell.
+    private func change(_ name: String, keepCheckbox: Bool = true, _ edit: (String) -> String) {
         guard let range, editable, var t = table else { return }
-        for id in range.cells { t.setCell(id.row, id.col, edit(t.cell(id.row, id.col))) }
+        for id in range.cells {
+            if keepCheckbox, var box = t.checkbox(id.row, id.col) {
+                box.label = edit(box.label)
+                t.setCell(id.row, id.col, box.text)
+            } else {
+                t.setCell(id.row, id.col, edit(t.cell(id.row, id.col)))
+            }
+        }
         editor?.setTable(blockID, t, undoName: name)
     }
 
     /// The selected cells with something in them.
     private var selectedTexts: [String] {
         guard let range, let t = table else { return [] }
-        return range.cells.map { t.cell($0.row, $0.col) }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return range.cells.map { t.checkbox($0.row, $0.col)?.label ?? t.cell($0.row, $0.col) }
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
-    func clearCells() { change("Clear Cells") { _ in "" } }
+    func clearCells() { change("Clear Cells", keepCheckbox: false) { _ in "" } }
+
+    // MARK: Checkboxes
+
+    func toggleCheckbox(_ id: CellID) {
+        guard editable, table?.checkbox(id.row, id.col) != nil else { return }
+        mutate("Check") { $0.toggleCheckbox(id.row, id.col) }
+    }
+
+    /// The body cells the checkbox menu item acts on: the selected cells, or the one clicked.
+    private func checkboxTargets(_ id: CellID) -> [CellID] {
+        (range?.cells ?? [id]).filter { $0.row >= 0 }
+    }
+
+    /// Adds a checkbox to each target cell, or takes them all away when every one already has one.
+    func toggleHasCheckbox(_ id: CellID) {
+        let cells = checkboxTargets(id)
+        guard !cells.isEmpty, let t = table else { return }
+        let on = !cells.allSatisfy { t.checkbox($0.row, $0.col) != nil }
+        mutate(on ? "Add Checkbox" : "Remove Checkbox") { t in for c in cells { t.setHasCheckbox(c.row, c.col, on) } }
+    }
+
+    /// Puts a checkbox in every body cell of the column (a to-do column), or takes them all away when
+    /// every cell already has one.
+    func checkboxColumn(_ col: Int) {
+        guard let t = table, !t.rows.isEmpty else { return }
+        let on = !t.rows.indices.allSatisfy { t.checkbox($0, col) != nil }
+        mutate(on ? "Checkbox Column" : "Remove Checkboxes") { t in
+            for r in t.rows.indices { t.setHasCheckbox(r, col, on) }
+        }
+    }
 
     func toggleHighlight() {
         let on = !selectedTexts.allSatisfy(InlineFormat.isHighlighted)
@@ -312,6 +352,17 @@ final class TableController {
             add("Insert Column Left") { self.mutate("Insert Column") { $0.insertColumn(at: id.col) } }
             add("Insert Column Right") { self.mutate("Insert Column") { $0.insertColumn(at: id.col + 1) } }
             if (table?.columnCount ?? 1) > 1 { add("Delete Column") { self.mutate("Delete Column") { $0.removeColumn(id.col) } } }
+            if !checkboxTargets(id).isEmpty, let t = table {
+                let cells = checkboxTargets(id)
+                let all = cells.allSatisfy { t.checkbox($0.row, $0.col) != nil }
+                add(all ? (cells.count > 1 ? "Remove Checkboxes" : "Remove Checkbox") : (cells.count > 1 ? "Add Checkboxes" : "Add Checkbox")) {
+                    self.toggleHasCheckbox(id)
+                }
+            }
+            if let t = table, !t.rows.isEmpty {
+                let all = t.rows.indices.allSatisfy { t.checkbox($0, id.col) != nil }
+                add(all ? "Remove Checkbox Column" : "Make Checkbox Column") { self.checkboxColumn(id.col) }
+            }
             submenu("Align Column") { sub in
                 for a in MarkdownTable.Align.allCases {
                     add(a == .none ? "Default" : a.rawValue.capitalized, to: sub) { self.mutate("Align Column") { $0.setAlign(id.col, a) } }
@@ -396,6 +447,14 @@ final class TableCellNSTextView: BlockNSTextView {
     weak var controller: TableController?
     var cell = CellID(row: 0, col: 0)
     var align: MarkdownTable.Align = .none
+    /// `[ ]` or `[x]` when the cell is a checkbox: the view holds only the label, and edits put this back in front.
+    var marker: String?
+
+    /// The whole cell's text for what the view holds.
+    var cellText: String {
+        guard let marker else { return string }
+        return string.isEmpty ? marker : marker + " " + string
+    }
 
     static func makeCell() -> TableCellNSTextView {
         let tv = withTextContainer { TableCellNSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 32), textContainer: $0) }
@@ -599,6 +658,7 @@ struct TableCellText: NSViewRepresentable {
     let controller: TableController
     let id: CellID
     let text: String
+    var marker: String? = nil
     let align: MarkdownTable.Align
     let editable: Bool
 
@@ -631,6 +691,7 @@ struct TableCellText: NSViewRepresentable {
         tv.blockID = controller.blockID
         tv.cell = id
         tv.align = align
+        tv.marker = marker
         tv.isEditable = editable
         tv.setAccessibilityLabel(id.row < 0 ? "Header, column \(id.col + 1)" : "Row \(id.row + 1), column \(id.col + 1)")
         controller.register(tv)
@@ -657,7 +718,7 @@ struct TableCellText: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? TableCellNSTextView, let c = tv.controller else { return }
-            c.editor?.userChangedCell(c.blockID, row: tv.cell.row, col: tv.cell.col, text: tv.string)
+            c.editor?.userChangedCell(c.blockID, row: tv.cell.row, col: tv.cell.col, text: tv.cellText)
             tv.restyle()
             tv.invalidateIntrinsicContentSize()
         }
@@ -684,6 +745,11 @@ struct TableCellText: NSViewRepresentable {
             case #selector(NSResponder.insertTab(_:)): c.move(from: tv.cell, dRow: 0, dCol: 1, wrap: true)
             case #selector(NSResponder.insertBacktab(_:)): c.move(from: tv.cell, dRow: 0, dCol: -1, wrap: true)
             case #selector(NSResponder.cancelOperation(_:)): c.endEditing()
+            case #selector(NSResponder.deleteBackward(_:)):
+                // At the start of a checkbox cell's label, Backspace takes the checkbox away, as in a to-do line.
+                guard tv.marker != nil, range.location == 0, range.length == 0 else { return false }
+                let cell = tv.cell
+                c.mutate("Remove Checkbox") { $0.setHasCheckbox(cell.row, cell.col, false) }
             case #selector(NSResponder.moveUp(_:)):
                 guard tv.caretIsOnEdgeLine(first: true) else { return false }
                 c.move(from: tv.cell, dRow: -1, dCol: 0, leaveAtEdge: true)

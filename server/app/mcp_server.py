@@ -48,7 +48,7 @@ Markdown subset (all content uses canonical Markdown):
 - Lists: `- ` (2-space nesting), `1. ` (3-space nesting), `- [ ] ` / `- [x] ` (2-space nesting)
 - Quotes (`> `) and GitHub callouts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`)
 - Fenced code blocks (```` ```lang ... ``` ````), images (`![alt](url)`), GFM pipe tables
-- Tables: the apps show pipe tables as real grids. Whenever you present structured data (comparisons, rankings, schedules, items with several attributes), use `create_table` to add one and `update_table` to change one; don't hand-write pipe tables or put them in code blocks. Keep cells short and put longer reasoning in a list under the table.
+- Tables: the apps show pipe tables as real grids. Whenever you present structured data (comparisons, rankings, schedules, items with several attributes), use `create_table` to add one and `update_table` to change one; don't hand-write pipe tables or put them in code blocks. Keep cells short and put longer reasoning in a list under the table. A body cell that starts with `[ ]` (or `[x]` when done), alone or followed by a space and a label, is a checkbox the user can tick in the apps: use it for to-do or status columns (e.g. "Called", "Booked"). Tick one with `update_table` `set_cells`, rewriting `[ ]` as `[x]`.
 - Colors: `[text]{.red}` colors text, `[text]{.bg-yellow}` colors its background (both: `[text]{.red .bg-yellow}`), `==text==` is the yellow highlighter. Colors: gray, brown, orange, yellow, green, blue, purple, pink, red.
 - Uploaded files are linked as `nsfile://<file_id>`: `![alt](nsfile://<id>)` for images, `[📄 name](nsfile://<id>)` for PDFs. Use `import_text` with that id to read the text inside one, and `upload_file` to add a new one.
 - Inline: `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://...)`, and page links `[Title](page://<page-id>)`
@@ -938,7 +938,9 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             "ranking, schedule, list of items with several attributes): the apps show it as a real "
             "grid the user can edit cell by cell. Give the column names and the rows as lists of cell "
             "strings; cells may use inline Markdown (bold, italic, code, links, page links) but no "
-            "line breaks. Keep cells short (a few words or a number); put longer explanations in a "
+            "line breaks. A body cell that is `[ ]` or `[x]`, or starts with one and a space, shows as "
+            "a checkbox the user can tick (good for a to-do or status column). Keep cells short (a few "
+            "words or a number); put longer explanations in a "
             "list under the table. Numbers read best right-aligned. The table is appended to the end "
             "of the page, or of the section under `under_heading`, optionally after an `intro` line."
         )

@@ -100,7 +100,13 @@ struct TableBlockView: View {
     static func columnWidths(_ table: MarkdownTable, size: CGFloat, padding: CGFloat, min lo: CGFloat, max hi: CGFloat, available: CGFloat? = nil) -> [CGFloat] {
         let natural: [CGFloat] = (0..<table.columnCount).map { c in
             var w = measure(table.header[c], header: true, size: size)
-            for r in table.rows { w = Swift.max(w, measure(r[c], header: false, size: size)) }
+            for r in table.rows {
+                if let box = CellCheckbox.parse(r[c]) {
+                    w = Swift.max(w, measure(box.label, header: false, size: size) + checkboxWidth(size) + padding)
+                } else {
+                    w = Swift.max(w, measure(r[c], header: false, size: size))
+                }
+            }
             return Swift.min(hi, Swift.max(lo, ceil(w) + padding * 2 + 2))
         }
         guard let available, available > 0, natural.reduce(0, +) > available else { return natural }
@@ -176,6 +182,19 @@ struct TableBlockView: View {
                 .foregroundColor: NSColor.labelColor, .paragraphStyle: p]
     }
 
+    /// The checkbox in front of a checkbox cell's label.
+    static func checkboxWidth(_ size: CGFloat = fontSize) -> CGFloat { ceil(size * 1.15) }
+
+    /// A checkbox cell's box: tappable when the table is editable.
+    @ViewBuilder
+    static func checkboxImage(_ checked: Bool, size: CGFloat = fontSize) -> some View {
+        Image(systemName: checked ? "checkmark.square.fill" : "square")
+            .font(.system(size: size * 1.05))
+            .foregroundStyle(checked ? Theme.accent : Color.secondary)
+            .frame(width: checkboxWidth(size), height: ceil(size * 1.25))
+            .contentShape(Rectangle())
+    }
+
     private static let measured = NSCache<NSString, NSNumber>()
 
     /// Width of the cell's text on one line.
@@ -231,8 +250,25 @@ private struct TableCellView: View {
         return editable && controller.active == id ? Theme.accent.opacity(0.08) : .clear
     }
 
+    private var box: CellCheckbox? { id.row < 0 ? nil : CellCheckbox.parse(text) }
+
     var body: some View {
-        TableCellText(controller: controller, id: id, text: text, align: align, editable: editable)
+        let box = box
+        // The text view stays in the same place in this stack, so typing `[ ]` into a cell turns it
+        // into a checkbox without taking the caret away.
+        HStack(alignment: .top, spacing: 0) {
+            if let box {
+                Button { controller.toggleCheckbox(id) } label: { TableBlockView.checkboxImage(box.checked) }
+                    .buttonStyle(.plain)
+                    .disabled(!editable)
+                    .padding(.leading, TableBlockView.cellPadH)
+                    .padding(.top, TableBlockView.cellPadV)
+                    .help(box.checked ? "Mark as not done" : "Mark as done")
+                    .accessibilityLabel(box.checked ? "Checked" : "Not checked")
+            }
+            TableCellText(controller: controller, id: id, text: box?.label ?? text, marker: box.map { $0.checked ? "[x]" : "[ ]" },
+                          align: align, editable: editable)
+        }
             .frame(width: width)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(tint)

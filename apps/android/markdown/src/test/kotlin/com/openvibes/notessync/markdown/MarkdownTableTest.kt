@@ -60,4 +60,37 @@ class MarkdownTableTest {
         assertEquals("Scores", MarkdownTable.parse(table.rawMarkdown)!!.header.first())
         assertTrue(res.blocks.last() is MarkdownBlock.Paragraph)
     }
+
+    // Checkbox cells: same cases and expected text as the macOS TableTests and CONTRACT §3.
+
+    @Test fun checkboxCellsParse() {
+        assertEquals(CellCheckbox(false, ""), CellCheckbox.parse("[ ]"))
+        assertEquals(CellCheckbox(true, "Called"), CellCheckbox.parse("[x] Called"))
+        assertEquals(CellCheckbox(true, "**done** "), CellCheckbox.parse("[X]   **done** "))
+        assertNull(CellCheckbox.parse("[x](https://x.example)"))
+        assertNull(CellCheckbox.parse("[ ]x"))
+        assertNull(CellCheckbox.parse("[y] no"))
+        assertNull(CellCheckbox.parse("Called [ ]"))
+        assertEquals("[x]", CellCheckbox(true, "").text)
+        assertEquals("[ ] a b", CellCheckbox(false, "a b").text)
+    }
+
+    @Test fun checkboxCellsToggleAndCanonicalText() {
+        assertNull(MarkdownTable.parse("| [ ] | b |\n| --- | --- |\n| c | d |")!!.checkbox(-1, 0))
+        val t = MarkdownTable.parse("| PG | Called |\n| --- | --- |\n| Rohan | [ ] |\n| Eshwar | [X] asked rate |\n| [ ] Head | x |")!!
+            .withCheckboxToggled(0, 1)
+            .withCheckboxToggled(1, 1)
+            .withCheckboxToggled(0, 0)
+            .withCheckbox(0, 0, true)
+            .withCheckbox(2, 0, false)
+            .withCheckbox(-1, 0, true)
+        assertEquals(
+            "| PG        | Called         |\n" +
+                "| --------- | -------------- |\n" +
+                "| [ ] Rohan | [x]            |\n" +
+                "| Eshwar    | [ ] asked rate |\n" +
+                "| Head      | x              |",
+            t.serialize(),
+        )
+    }
 }

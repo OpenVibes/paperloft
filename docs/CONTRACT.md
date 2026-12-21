@@ -146,6 +146,11 @@ inside a cell written as `\|`, no line breaks in cells. Rows shorter than the he
 cells; a row longer than the header widens it with empty header cells. Text whose second line is not a
 delimiter row is not a table and stays raw text.
 
+Checkbox cells: a body cell (not the header) whose text starts with `[ ]`, `[x]` or `[X]`, followed by
+the end of the cell or a space, is shown as a checkbox the user can tick; the rest of the cell, without
+its leading spaces, is the label beside it (inline Markdown as usual). Ticking rewrites only the marker,
+as `[x]` or `[ ]`. `[x](url)` and `[ ]x` are ordinary text. Older apps show the marker as plain text.
+
 Inline: `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://…)`, and page links
 `[Title](page://<page-id>)` (clicking opens that page).
 

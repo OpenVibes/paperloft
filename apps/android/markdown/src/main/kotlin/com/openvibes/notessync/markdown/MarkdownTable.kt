@@ -56,6 +56,26 @@ data class MarkdownTable(
         )
     }
 
+    /** The checkbox in a body cell, or null (the header never has one). */
+    fun checkbox(row: Int, col: Int): CellCheckbox? = if (row < 0) null else CellCheckbox.parse(cell(row, col))
+
+    /** Ticks or unticks a checkbox cell; other cells stay as they are. */
+    fun withCheckboxToggled(row: Int, col: Int): MarkdownTable {
+        val box = checkbox(row, col) ?: return this
+        return withCell(row, col, box.copy(checked = !box.checked).text)
+    }
+
+    /** Puts an unticked checkbox in front of a body cell's text, or takes it away (keeping the label). */
+    fun withCheckbox(row: Int, col: Int, on: Boolean): MarkdownTable {
+        if (row < 0) return this
+        val box = checkbox(row, col)
+        return when {
+            on && box == null -> withCell(row, col, CellCheckbox(false, cell(row, col)).text)
+            !on && box != null -> withCell(row, col, box.label)
+            else -> this
+        }
+    }
+
     fun withAlign(col: Int, a: Align): MarkdownTable =
         if (col !in 0 until columnCount) this else copy(align = align.toMutableList().also { it[col] = a })
 
@@ -157,6 +177,29 @@ data class MarkdownTable(
             }
             cells.add(cur.toString().trim())
             return cells
+        }
+    }
+}
+
+/**
+ * A table cell that starts with `[ ]` or `[x]` is a checkbox, with the rest of the cell as its label.
+ * Same rule as the macOS `CellCheckbox` and CONTRACT §3. Only the label's leading spaces are dropped.
+ */
+data class CellCheckbox(val checked: Boolean, val label: String) {
+    /** The cell's text: `[x] label`, or just `[ ]` without a label. */
+    val text: String get() = (if (checked) "[x]" else "[ ]") + (if (label.isEmpty()) "" else " $label")
+
+    companion object {
+        fun parse(cell: String): CellCheckbox? {
+            val s = cell.trimStart(' ', '\t')
+            val checked = when {
+                s.startsWith("[ ]") -> false
+                s.startsWith("[x]") || s.startsWith("[X]") -> true
+                else -> return null
+            }
+            val rest = s.substring(3)
+            if (rest.isNotEmpty() && rest[0] != ' ' && rest[0] != '\t') return null
+            return CellCheckbox(checked, rest.trimStart(' ', '\t'))
         }
     }
 }

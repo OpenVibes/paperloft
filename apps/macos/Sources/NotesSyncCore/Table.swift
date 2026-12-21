@@ -184,6 +184,29 @@ public struct MarkdownTable: Equatable, Sendable {
         if row < 0 { header[col] = t } else if rows.indices.contains(row) { rows[row][col] = t }
     }
 
+    /// The checkbox in a body cell, or nil (the header never has one).
+    public func checkbox(_ row: Int, _ col: Int) -> CellCheckbox? {
+        row < 0 ? nil : CellCheckbox.parse(cell(row, col))
+    }
+
+    /// Ticks or unticks a checkbox cell; other cells stay as they are.
+    public mutating func toggleCheckbox(_ row: Int, _ col: Int) {
+        guard var box = checkbox(row, col) else { return }
+        box.checked.toggle()
+        setCell(row, col, box.text)
+    }
+
+    /// Puts an unticked checkbox in front of a body cell's text, or takes it away (keeping the label).
+    public mutating func setHasCheckbox(_ row: Int, _ col: Int, _ on: Bool) {
+        guard row >= 0 else { return }
+        let box = checkbox(row, col)
+        if on, box == nil {
+            setCell(row, col, CellCheckbox(checked: false, label: cell(row, col)).text)
+        } else if !on, let box {
+            setCell(row, col, box.label)
+        }
+    }
+
     public mutating func insertRow(at index: Int) {
         rows.insert(Array(repeating: "", count: columnCount), at: min(max(0, index), rows.count))
     }
@@ -238,4 +261,29 @@ public struct MarkdownTable: Equatable, Sendable {
     }
 
     private static func pad(_ a: [String], _ n: Int) -> [String] { pad(a, n, with: "") }
+}
+
+/// A table cell that starts with `[ ]` or `[x]` is a checkbox, with the rest of the cell as its label.
+/// Same rule as Android's `CellCheckbox` and CONTRACT §3. Only the label's leading spaces are
+/// dropped, so a label being typed keeps its trailing space.
+public struct CellCheckbox: Equatable, Sendable {
+    public var checked: Bool
+    public var label: String
+
+    public init(checked: Bool, label: String) {
+        self.checked = checked
+        self.label = label
+    }
+
+    public static func parse(_ cell: String) -> CellCheckbox? {
+        let s = cell.drop(while: { $0 == " " || $0 == "\t" })
+        let checked: Bool
+        if s.hasPrefix("[ ]") { checked = false } else if s.hasPrefix("[x]") || s.hasPrefix("[X]") { checked = true } else { return nil }
+        let rest = s.dropFirst(3)
+        if let first = rest.first, first != " ", first != "\t" { return nil }
+        return CellCheckbox(checked: checked, label: String(rest.drop(while: { $0 == " " || $0 == "\t" })))
+    }
+
+    /// The cell's text: `[x] label`, or just `[ ]` without a label.
+    public var text: String { (checked ? "[x]" : "[ ]") + (label.isEmpty ? "" : " " + label) }
 }
