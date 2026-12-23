@@ -27,7 +27,7 @@
 <main>
   <div class="page-head">
     <div class="wrap">
-      <h1>Everything in version 0.2.0.</h1>
+      <h1>Everything in version 0.4.0.</h1>
       <p>A notes app, a sync server and an MCP server that share one spec. Here's what each part does and what it runs on.</p>
       <nav class="subnav" aria-label="On this page">
         <a href="#editor">Editor</a>
@@ -41,15 +41,18 @@
   </div>
 
   <section class="band" id="editor">
-    <div class="wrap split">
+    <div class="wrap split" style="align-items:start">
       <div>
         <h2>Write in blocks, store as Markdown.</h2>
         <p class="intro">Pages are plain Markdown underneath, so anything that reads Markdown, including an AI, can read them.</p>
       </div>
       <div class="feature-list" style="grid-template-columns:1fr">
         <div><h3>Pages inside pages</h3><p>Every page has an emoji icon, a title and nested sub-pages. Star favorites; deleted pages go to Trash and can be restored.</p></div>
-        <div><h3>Block types</h3><p>Headings, paragraphs, bulleted, numbered and to-do lists, quotes, callouts, code blocks, dividers and images, with bold, italic, code, strikethrough and links inline.</p></div>
+        <div><h3>Block types</h3><p>Headings, paragraphs, bulleted, numbered and to-do lists, quotes, callouts, code blocks, dividers, tables, images and PDFs, with bold, italic, code, strikethrough and links inline.</p></div>
         <div><h3>Shortcuts as you type</h3><p><code>#</code>, <code>-</code>, <code>1.</code>, <code>[]</code>, <code>&gt;</code>, <code>```</code> and <code>---</code> turn into blocks, and <code>/</code> opens a menu of all of them.</p></div>
+        <div><h3>Tables</h3><p>Click a cell to type and Tab to the next. Resize a column by dragging its edge in the header, and start a cell with <code>[ ]</code> to make it a checkbox. Widths and ticks sync like everything else.</p></div>
+        <div><h3>PDFs in the page</h3><p>Import one with <code>/pdf</code>, the toolbar, or by dropping it in. It opens right there, page by page, on the Mac and on the phone.</p></div>
+        <div><h3>Page covers</h3><p>A banner across the top of a page: one of 17 built-in designs, your own picture, or one from the web, moved up or down to fit.</p></div>
       </div>
     </div>
   </section>
@@ -100,7 +103,7 @@
         <div><code>find_related</code><span>Pages related in meaning to a given page.</span></div>
         <div><code>ask_notes</code><span>A question answered only from your notes, with citations.</span></div>
         <div><code>create_table</code><span>Add a table, shown as an editable grid in the apps.</span></div>
-        <div><code>update_table</code><span>Change a table: rows, single cells, alignment, or delete it.</span></div>
+        <div><code>update_table</code><span>Change a table: rows, single cells, alignment, column widths, or delete it.</span></div>
         <div><code>upload_file</code><span>Upload an image or PDF and link it from a page.</span></div>
         <div><code>import_text</code><span>Read the text inside an uploaded image or PDF (text layer or OCR).</span></div>
         <div><code>get_note_taste</code><span>How you like your notes written; read before writing.</span></div>
