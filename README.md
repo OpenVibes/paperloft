@@ -44,10 +44,13 @@ Paperloft was called NotesSync AI before version 0.2.0.
 - **Tables you edit cell by cell.** `/table` makes a grid: click a cell to type, Tab to the next
   one, right-click (long-press on Android) to add, delete or align rows and columns. Drag a column's
   edge in the header to make it wider or narrower; double-click it on the Mac to fit the text.
+  Start a cell with `[ ]` and it becomes a checkbox you can tick.
 - **Colour and highlight.** Text and background colours and a highlighter, kept as plain
   Markdown (`[text]{.red}`, `==text==`).
 - **Pages in a tree.** Emoji icons, nested sub-pages you drag around, favorites, Trash with restore,
   and Cmd+K to jump anywhere.
+- **Page covers.** A banner across the top of a page: one of 17 built-in designs, your own picture, or
+  one from the web, moved up or down to fit.
 - **PDFs you read in the page.** Import one with `/pdf`, the toolbar, or by dropping it on the page: it
   opens right there, page by page, and syncs to your other devices.
 - **Files.** Drop in an image or PDF; Import text reads the text out of it (the PDF's text layer,
