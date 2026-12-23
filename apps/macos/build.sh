@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 VERSION=0.4.0
-BUILD=6
+BUILD=7
 APP="dist/Paperloft.app"
 DMG="dist/Paperloft-$VERSION.dmg"
 
