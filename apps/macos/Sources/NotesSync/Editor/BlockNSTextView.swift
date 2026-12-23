@@ -45,7 +45,7 @@ class BlockNSTextView: NSTextView {
         tv.isAutomaticTextReplacementEnabled = false
         tv.isAutomaticLinkDetectionEnabled = false
         tv.isAutomaticSpellingCorrectionEnabled = false
-        tv.isContinuousSpellCheckingEnabled = true
+        tv.isContinuousSpellCheckingEnabled = false  // on while the caret is in it
         tv.isGrammarCheckingEnabled = false
         tv.usesFontPanel = false
         tv.usesRuler = false
@@ -109,12 +109,19 @@ class BlockNSTextView: NSTextView {
         guard let storage = textStorage, !hasMarkedText() else { return }
         let full = NSRange(location: 0, length: storage.length)
         let base = baseAttributes
+        // Plain text that already looks right: styling it again would lay the whole text out again.
+        if full.length > 0, !TextLayout.mayHaveSpans(storage.string) {
+            var r = NSRange()
+            let now = storage.attributes(at: 0, longestEffectiveRange: &r, in: full)
+            if r == full, NSDictionary(dictionary: now).isEqual(to: base) { typingAttributes = base; return }
+        }
         storage.beginEditing()
         storage.setAttributes(base, range: full)
         if blockKind.hasInlineMarkdown, !isTitle, full.length > 0 {
             let sel = selectedRange()
             let focused = showsMarkers
-            for span in InlineMarkdown.spans(in: storage.string) {
+            let text = storage.string
+            for span in TextLayout.mayHaveSpans(text) ? InlineMarkdown.spans(in: text) : [] {
                 let touched = focused && sel.location <= NSMaxRange(span.range) && NSMaxRange(sel) >= span.range.location
                 BlockStyle.apply(span, to: storage, hideMarkers: !touched)
             }
@@ -155,6 +162,7 @@ class BlockNSTextView: NSTextView {
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok {
+            isContinuousSpellCheckingEnabled = true
             editor?.didFocus(blockID)
             restyle()
         }
@@ -164,6 +172,7 @@ class BlockNSTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
         if ok {
+            isContinuousSpellCheckingEnabled = false
             editor?.didBlur(blockID)
             DispatchQueue.main.async { [weak self] in self?.restyle(); self?.needsDisplay = true }
         }
@@ -313,7 +322,28 @@ class BlockNSTextView: NSTextView {
 
     // MARK: Paste
 
+    // PDFs and pictures dropped on the text go into the page (a text view would type the file's path).
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        !isTitle && editor?.readOnly == false && !PreparedFile.files(on: sender.draggingPasteboard).isEmpty ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        !isTitle && editor?.readOnly == false && !PreparedFile.files(on: sender.draggingPasteboard).isEmpty ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        let files = PreparedFile.files(on: sender.draggingPasteboard)
+        guard !isTitle, let editor, !editor.readOnly, !files.isEmpty else { return super.performDragOperation(sender) }
+        editor.onDropFiles?(files, blockID)
+        return true
+    }
+
     override func paste(_ sender: Any?) {
+        // Files copied in Finder.
+        if !isTitle, let editor, !editor.readOnly {
+            let files = PreparedFile.files(on: .general)
+            if !files.isEmpty { editor.onDropFiles?(files, blockID); return }
+        }
         guard var s = NSPasteboard.general.string(forType: .string) else { return }
         // Cells copied from a table arrive as a table.
         if !isTitle, blockKind.hasInlineMarkdown, let cells = CopiedCells.fromPasteboard() { s = cells.table.serialize() + "\n" }

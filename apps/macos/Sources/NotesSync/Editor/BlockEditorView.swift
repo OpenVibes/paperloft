@@ -2,26 +2,49 @@ import AppKit
 import SwiftUI
 import NotesSyncCore
 
-/// The block list: one `BlockRow` per block.
+/// The block list: one `BlockRow` per block that is on screen or near it (`BlockWindow`).
 struct BlockEditorView: View {
     let editor: EditorModel
+    /// Width of the text column.
+    let width: CGFloat
+    @State private var window = BlockWindow()
 
     var body: some View {
         let blocks = editor.blocks
         let labels = Markdown.numberLabels(blocks)
         let focus = editor.pendingFocus
         let version = editor.layoutVersion
+        let plan = window.plan(blocks, keep: keep(blocks, focus), raw: editor.rawTables, width: width)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(blocks.enumerated()), id: \.element.id) { i, block in
+            ForEach(plan.items) { item in
+                let block = item.block
                 BlockRow(
-                    editor: editor, block: block, number: labels[i], isOnlyBlock: blocks.count == 1, isFirst: i == 0,
-                    focusToken: focus?.blockID == block.id ? focus?.token : nil, layoutVersion: version)
+                    editor: editor, block: block, number: labels[item.index], isOnlyBlock: blocks.count == 1, isFirst: item.index == 0,
+                    focusToken: focus?.blockID == block.id ? focus?.token : nil, layoutVersion: version, width: width, near: item.near)
+                    .equatable()
+                    // With a fixed size SwiftUI has nothing to measure inside the row.
+                    .frame(width: width, height: item.height, alignment: .topLeading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [window] h in
+                        if item.height == nil { window.report(block.id, height: h) }
+                    }
+                    .padding(.top, item.gap)
             }
+            Color.clear.frame(height: plan.tail)
         }
+        .background { ViewportReader(window: window) }
+    }
+
+    /// The caret's block and its neighbours stay, so typing and the arrow keys work after scrolling away.
+    private func keep(_ blocks: [Block], _ focus: FocusTarget?) -> Set<Int> {
+        var out: Set<Int> = []
+        for id in [editor.focusedBlockID, focus?.blockID, editor.slash?.blockID].compactMap({ $0 }) {
+            if let i = editor.index(of: id) { out.formUnion(max(0, i - 2)...min(blocks.count - 1, i + 2)) }
+        }
+        return out
     }
 }
 
-struct BlockRow: View {
+struct BlockRow: View, Equatable {
     let editor: EditorModel
     let block: Block
     let number: Int?
@@ -29,28 +52,81 @@ struct BlockRow: View {
     let isFirst: Bool
     let focusToken: UUID?
     let layoutVersion: Int
+    /// Width of the text column.
+    let width: CGFloat
+    /// On screen or close to it (only PDFs care).
+    let near: Bool
 
-    private var indentWidth: CGFloat { CGFloat(block.indent) * 26 }
+    nonisolated static func == (a: BlockRow, b: BlockRow) -> Bool {
+        a.editor === b.editor && a.block == b.block && a.number == b.number && a.isOnlyBlock == b.isOnlyBlock && a.isFirst == b.isFirst
+            && a.focusToken == b.focusToken && a.layoutVersion == b.layoutVersion && a.width == b.width && a.near == b.near
+    }
 
-    private var topPadding: CGFloat {
-        if isFirst { return 0 }
-        switch block.kind {
+    // MARK: Height without a view
+
+    /// How high the row of a text block is, from the same numbers `body` uses.
+    @MainActor
+    static func height(of b: Block, first: Bool, width: CGFloat) -> CGFloat {
+        let pads = (first ? 0 : topPadding(b.kind)) + bottomPadding(b.kind)
+        if b.kind == .divider { return pads + 21 }
+        let boxed = isBoxed(b.kind), side = decorationWidth(b.kind)
+        let text = TextLayout.height(of: b.kind, b.text, width: width - CGFloat(b.indent) * indentStep - side - (boxed ? 28 : 0))
+        var h = max(text, decorationHeight(b.kind))
+        if case .code = b.kind { h += languageHeight + 6 }
+        return pads + h + (boxed ? 20 : b.kind == .quote ? 4 : 0)
+    }
+
+    private static let indentStep: CGFloat = 26
+    fileprivate static let languageHeight: CGFloat = 14
+
+    private static func decorationWidth(_ k: BlockKind) -> CGFloat {
+        switch k {
+        case .bullet: return 24
+        case .numbered: return 30
+        case .todo: return 28
+        case .quote: return 15
+        case .callout: return 32
+        default: return 0
+        }
+    }
+
+    private static func decorationHeight(_ k: BlockKind) -> CGFloat {
+        switch k {
+        case .bullet: return 23
+        case .numbered, .todo, .callout: return 24
+        default: return 0
+        }
+    }
+
+    private static func topPadding(_ kind: BlockKind) -> CGFloat {
+        switch kind {
         case .heading(1): return 22
         case .heading(2): return 16
         case .heading: return 10
         case .divider: return 4
-        case .code, .callout, .table, .image, .quote: return 6
+        case .code, .callout, .table, .image, .pdf, .quote: return 6
         default: return 2
         }
     }
 
-    private var bottomPadding: CGFloat {
-        switch block.kind {
+    private static func bottomPadding(_ kind: BlockKind) -> CGFloat {
+        switch kind {
         case .heading: return 3
-        case .code, .callout, .table, .image, .quote: return 6
+        case .code, .callout, .table, .image, .pdf, .quote: return 6
         default: return 1
         }
     }
+
+    private static func isBoxed(_ kind: BlockKind) -> Bool {
+        switch kind {
+        case .code, .callout, .image, .table: return true
+        default: return false
+        }
+    }
+
+    private var indentWidth: CGFloat { CGFloat(block.indent) * Self.indentStep }
+
+    private var isBoxed: Bool { Self.isBoxed(block.kind) }
 
     private func textView(kind: BlockKind? = nil) -> BlockTextView {
         let k = kind ?? block.kind
@@ -68,8 +144,10 @@ struct BlockRow: View {
     var body: some View {
         Group {
             if block.kind == .table, !editor.rawTables.contains(block.id), let table = editor.table(of: block) {
-                TableBlockView(editor: editor, block: block, table: table)
+                TableBlockView(editor: editor, block: block, table: table, width: width - indentWidth)
                     .padding(.leading, indentWidth)
+            } else if block.kind == .pdf, let file = FileLink.pdf(inLine: block.text) {
+                PDFBlockView(editor: editor, blockID: block.id, name: file.name, fileID: file.id, near: near)
             } else if block.kind == .divider {
                 Divider()
                     .padding(.vertical, 10)
@@ -79,16 +157,9 @@ struct BlockRow: View {
                 textRow
             }
         }
-        .padding(.top, topPadding)
-        .padding(.bottom, bottomPadding)
+        .padding(.top, isFirst ? 0 : Self.topPadding(block.kind))
+        .padding(.bottom, Self.bottomPadding(block.kind))
         .contextMenu { menu }
-    }
-
-    private var isBoxed: Bool {
-        switch block.kind {
-        case .code, .callout, .image, .table: return true
-        default: return false
-        }
     }
 
     private var textRow: some View {
@@ -114,6 +185,7 @@ struct BlockRow: View {
     private var header: some View {
         if case .code(let language) = block.kind {
             CodeLanguageField(language: language) { editor.setCodeLanguage(block.id, $0) }
+                .frame(height: Self.languageHeight)
         }
         if block.kind == .image {
             BlockImage(markdown: block.text)

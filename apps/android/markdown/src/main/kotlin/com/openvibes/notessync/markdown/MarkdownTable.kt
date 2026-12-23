@@ -12,6 +12,8 @@ data class MarkdownTable(
     val header: List<String>,
     val align: List<Align>,
     val rows: List<List<String>>,
+    /** Column widths the user set by dragging, in dp; null = automatic. */
+    val widths: List<Int?> = List(header.size) { null },
 ) {
     enum class Align { NONE, LEFT, CENTER, RIGHT }
 
@@ -44,6 +46,7 @@ data class MarkdownTable(
             header = header.toMutableList().also { it.add(i, "") },
             align = align.toMutableList().also { it.add(i, Align.NONE) },
             rows = rows.map { r -> r.toMutableList().also { it.add(i, "") } },
+            widths = widths.toMutableList().also { it.add(i, null) },
         )
     }
 
@@ -53,6 +56,7 @@ data class MarkdownTable(
             header = header.toMutableList().also { it.removeAt(index) },
             align = align.toMutableList().also { it.removeAt(index) },
             rows = rows.map { r -> r.toMutableList().also { it.removeAt(index) } },
+            widths = widths.toMutableList().also { it.removeAt(index) },
         )
     }
 
@@ -79,6 +83,12 @@ data class MarkdownTable(
     fun withAlign(col: Int, a: Align): MarkdownTable =
         if (col !in 0 until columnCount) this else copy(align = align.toMutableList().also { it[col] = a })
 
+    fun withWidth(col: Int, width: Int?): MarkdownTable =
+        if (col !in 0 until columnCount) this
+        else copy(widths = widths.toMutableList().also { it[col] = width?.coerceIn(WIDTH_RANGE) })
+
+    val hasWidths: Boolean get() = widths.any { it != null }
+
     /** Canonical Markdown: `| a | b |` rows, columns padded to the same width. */
     fun serialize(): String {
         val n = columnCount
@@ -100,16 +110,37 @@ data class MarkdownTable(
                 Align.CENTER -> ":" + "-".repeat(w - 2) + ":"
             }
         } + " |"
-        return (listOf(line(head), delim) + body.map(::line)).joinToString("\n")
+        val out = listOf(line(head), delim) + body.map(::line)
+        val sized = if (hasWidths) listOf("<!-- widths: " + widths.joinToString(" ") { it?.toString() ?: "-" } + " -->") else emptyList()
+        return (out + sized).joinToString("\n")
     }
 
     companion object {
         /** Builds a table, padding every row (and the header) to the widest row. */
-        fun of(header: List<String>, align: List<Align> = emptyList(), rows: List<List<String>>): MarkdownTable {
+        fun of(
+            header: List<String>,
+            align: List<Align> = emptyList(),
+            rows: List<List<String>>,
+            widths: List<Int?> = emptyList(),
+        ): MarkdownTable {
             val n = maxOf(1, header.size, rows.maxOfOrNull { it.size } ?: 0)
             fun <T> pad(list: List<T>, fill: T) = if (list.size >= n) list else list + List(n - list.size) { fill }
-            return MarkdownTable(pad(header, ""), pad(align, Align.NONE), rows.map { pad(it, "") })
+            return MarkdownTable(pad(header, ""), pad(align, Align.NONE), rows.map { pad(it, "") }, pad(widths, null).take(n))
         }
+
+        val WIDTH_RANGE = 40..2000
+        private val WIDTHS_REGEX = Regex("""^<!-- widths:((?: (?:\d{1,5}|-))+) *-->\s*$""")
+
+        /**
+         * `<!-- widths: 120 - 340 -->`, the line right under a table: one number or `-` (automatic) per
+         * column (CONTRACT §3). Null for any other line.
+         */
+        fun parseWidths(line: String): List<Int?>? =
+            WIDTHS_REGEX.matchEntire(line)?.groupValues?.get(1)?.trim()?.split(Regex(" +"))
+                ?.map { p -> if (p == "-") null else p.toInt().coerceIn(WIDTH_RANGE) }
+
+        /** The table as other apps should get it: without the widths line. */
+        fun withoutWidths(text: String): String = text.split("\n").filter { parseWidths(it) == null }.joinToString("\n")
 
         fun blank(columns: Int = 3, rows: Int = 2): MarkdownTable {
             val c = columns.coerceAtLeast(1)
@@ -126,7 +157,9 @@ data class MarkdownTable(
             val aligns = delimiter(lines[1]) ?: return null
             val header = splitRow(lines[0])
             if (header.isEmpty()) return null
-            return of(header, aligns, lines.drop(2).map(::splitRow))
+            val widths = lines.last().let(::parseWidths)
+            val body = lines.drop(2).let { if (widths != null) it.dropLast(1) else it }
+            return of(header, aligns, body.map(::splitRow), widths.orEmpty())
         }
 
         private fun delimiter(line: String): List<Align>? {

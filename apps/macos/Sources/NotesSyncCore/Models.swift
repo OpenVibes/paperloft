@@ -467,6 +467,18 @@ public enum FileLink {
         let id = String(t.dropFirst(scheme.count)).lowercased()
         return UUID(uuidString: id) != nil ? id : nil
     }
+
+    /// The PDF in a line that is nothing but `[📄 name.pdf](nsfile://<id>)` (CONTRACT §3): its name without
+    /// the page symbol, and the file id. Pictures are `![…]`, so any other `nsfile://` link is a PDF.
+    public static func pdf(inLine line: String) -> (name: String, id: String)? {
+        guard line.hasPrefix("[") else { return nil }
+        let t = line.trimmingTrailingWhitespace()
+        guard t.hasSuffix(")"), let mid = t.range(of: "](") else { return nil }
+        let label = t[t.index(after: t.startIndex)..<mid.lowerBound]
+        guard let id = fileID(fromURL: String(t[mid.upperBound..<t.index(before: t.endIndex)])), !label.contains("]") else { return nil }
+        let name = label.replacingOccurrences(of: "📄", with: "").trimmingCharacters(in: .whitespaces)
+        return (name.isEmpty ? "PDF" : name, id)
+    }
 }
 
 public struct AIStatus: Codable, Sendable {

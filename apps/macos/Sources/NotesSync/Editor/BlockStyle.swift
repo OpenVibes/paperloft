@@ -13,7 +13,7 @@ enum BlockStyle {
         case .heading(2): return .systemFont(ofSize: 24, weight: .semibold)
         case .heading: return .systemFont(ofSize: 19, weight: .semibold)
         case .code: return .monospacedSystemFont(ofSize: 13.5, weight: .regular)
-        case .image, .table: return .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        case .image, .pdf, .table: return .monospacedSystemFont(ofSize: 12.5, weight: .regular)
         case .quote: return .systemFont(ofSize: 16.5)
         default: return .systemFont(ofSize: Theme.bodySize)
         }
@@ -23,7 +23,7 @@ enum BlockStyle {
         switch kind {
         case .heading(1): return 3
         case .heading: return 3
-        case .code, .image, .table: return 3
+        case .code, .image, .pdf, .table: return 3
         default: return 4
         }
     }
@@ -55,7 +55,7 @@ enum BlockStyle {
             a[.strikethroughColor] = NSColor.tertiaryLabelColor
         case .code:
             a[.foregroundColor] = NSColor.labelColor
-        case .image, .table:
+        case .image, .pdf, .table:
             a[.foregroundColor] = NSColor.secondaryLabelColor
         default: break
         }

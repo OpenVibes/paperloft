@@ -8,7 +8,8 @@ import NotesSyncCore
 ///
 /// `NOTESSYNC_SNAPSHOT_SCENE` picks what to show: `page` (default), `ai`, `switcher`, `trash`,
 /// `table`, `table-select` (cells selected), `table-check` (a checkbox ticked, a checkbox column made), `login`, `slash`, `mobile` (narrow window), `cover`
-/// (a gradient cover), `cover-<preset>`, `cover-photo` (a picture cover).
+/// (a gradient cover), `cover-<preset>`, `cover-photo` (a picture cover), `table-width` (a column dragged
+/// wider), `pdf` (a made-up PDF in the page).
 enum Snapshot {
     static var path: String? { ProcessInfo.processInfo.environment["NOTESSYNC_SNAPSHOT"] }
     static var isActive: Bool { path != nil }
@@ -45,12 +46,41 @@ enum Snapshot {
         return rep.representation(using: .png, properties: [:])!
     }
 
+    /// A made-up three-page paper for the `pdf` scene.
+    static func demoPDF() -> Data {
+        let out = NSMutableData(), page = CGRect(x: 0, y: 0, width: 595, height: 842)
+        var box = page
+        let ctx = CGContext(consumer: CGDataConsumer(data: out)!, mediaBox: &box, nil)!
+        let words = "Tomatoes grown under a north window ripened eleven days later than the same plants on the roof. We kept a log of light, water and temperature for one summer and compared both groups every Sunday. "
+        for n in 1...3 {
+            ctx.beginPDFPage(nil)
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+            let p = NSMutableParagraphStyle(); p.lineSpacing = 2
+            if n == 1 {
+                NSAttributedString(string: "Light and Tomatoes on a City Roof", attributes: [.font: NSFont(name: "Times New Roman Bold", size: 22)!]).draw(in: CGRect(x: 60, y: 740, width: 475, height: 40))
+                NSAttributedString(string: "Maya Lind and Tom Okafor · Garden Notes, 2026", attributes: [.font: NSFont(name: "Times New Roman", size: 12)!, .foregroundColor: NSColor.darkGray]).draw(in: CGRect(x: 60, y: 715, width: 475, height: 20))
+            }
+            for c in 0..<2 {
+                NSAttributedString(string: "\(n * 2 - 1 + c)  " + (c == 0 ? "Setup" : "Results") + "\n" + String(repeating: words, count: n == 1 ? 5 : 6), attributes: [.font: NSFont(name: "Times New Roman", size: 11)!, .paragraphStyle: p])
+                    .draw(in: CGRect(x: 60 + CGFloat(c) * 245, y: 60, width: 230, height: n == 1 ? 630 : 720))
+            }
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return out as Data
+    }
+
     @MainActor
     static func schedule(_ model: AppModel) {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(900))
             model.refreshTree()
             let target = model.tree.pages.values.first { $0.page.title == (scene.hasPrefix("table") ? "Reading plan" : "Getting started") }
+            if scene == "pdf", let target {
+                let id = "0f0f0f0f-2222-4222-8333-444455556666"
+                await FileCache.shared.store(demoPDF(), id: id)
+                model.store.setContent(id: target.id, "Notes for the balcony.\n\n[📄 Light and Tomatoes on a City Roof.pdf](nsfile://\(id))\n\n- Ask Tom about the north window\n")
+            }
             if scene == "trash" {
                 if let t = model.tree.pages.values.first(where: { $0.page.title == "Old draft" }) { model.moveToTrash(t.id) }
                 model.select(.trash)
@@ -110,13 +140,20 @@ enum Snapshot {
             window.setContentSize(size)
             window.center()
             try? await Task.sleep(for: .milliseconds(1200))
-            if scene == "table-check", let view = window.contentView.flatMap(findCell), let c = view.controller {
+            if scene == "table-check", let c = window.contentView.flatMap(findGrid)?.controller {
                 // Ticks the third book and makes the Rating column a checkbox column, as clicks would.
                 c.toggleCheckbox(CellID(row: 2, col: 4))
                 c.checkboxColumn(2)
                 try? await Task.sleep(for: .milliseconds(600))
             }
-            if scene == "table-select", let view = window.contentView.flatMap(findCell), let c = view.controller {
+            if scene == "table-width", let g = window.contentView.flatMap(findGrid), let c = g.controller {
+                var w = zip(g.xs, g.xs.dropFirst()).map { $1 - $0 }
+                w[1] += 260
+                c.draftWidths = w
+                c.commitWidths()
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+            if scene == "table-select", let c = window.contentView.flatMap(findGrid)?.controller {
                 c.select(from: CellID(row: 0, col: 0), to: CellID(row: 1, col: 2))
                 try? await Task.sleep(for: .milliseconds(600))
             }
@@ -130,9 +167,9 @@ enum Snapshot {
     }
 
     @MainActor
-    private static func findCell(_ v: NSView) -> TableCellNSTextView? {
-        if let c = v as? TableCellNSTextView { return c }
-        for sub in v.subviews { if let c = findCell(sub) { return c } }
+    private static func findGrid(_ v: NSView) -> TableGridView? {
+        if let g = v as? TableGridView { return g }
+        for sub in v.subviews { if let g = findGrid(sub) { return g } }
         return nil
     }
 
@@ -145,6 +182,15 @@ enum Snapshot {
 
     @MainActor
     private static func capture(_ window: NSWindow) {
+        // The window as the window server shows it (PDFKit draws outside of the normal view drawing). An app may
+        // always take pictures of its own windows; Swift no longer offers the call, so it is looked up.
+        typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        if scene.hasPrefix("pdf"), let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+           let img = unsafeBitCast(f, to: Capture.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue(),
+           let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path!))
+            return
+        }
         guard let path, let view = window.contentView?.superview ?? window.contentView else { return }
         let bounds = view.bounds
         guard let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }

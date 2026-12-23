@@ -63,6 +63,9 @@ final class EditorModel {
     /// Slash "Image or PDF" / "Import text": the block id is where the result goes.
     @ObservationIgnored var onUploadFile: ((UUID?) -> Void)?
     @ObservationIgnored var onImportText: ((UUID?) -> Void)?
+    @ObservationIgnored var onImportPDF: ((UUID?) -> Void)?
+    /// PDFs or pictures dropped on the page.
+    @ObservationIgnored var onDropFiles: (([URL], UUID?) -> Void)?
     @ObservationIgnored private var lastSaved = ""
     @ObservationIgnored private var views: [UUID: WeakTextView] = [:]
     @ObservationIgnored private var titleView: WeakTextView?
@@ -607,6 +610,10 @@ final class EditorModel {
             registerUndo("Slash", before: before)
             focus(EditorCaret(index: i, offset: 0))
             onUploadFile?(blocks[i].id)
+        case .importPDF:
+            registerUndo("Slash", before: before)
+            focus(EditorCaret(index: i, offset: 0))
+            onImportPDF?(blocks[i].id)
         case .importText:
             registerUndo("Slash", before: before)
             focus(EditorCaret(index: i, offset: 0))
@@ -713,7 +720,12 @@ final class EditorModel {
             }
         }
         registerUndo(undoName, before: before)
-        focus(caret)
+        // A PDF or a table has no text of its own: the caret goes to the paragraph after it.
+        if blocks.indices.contains(caret.index), !blocks[caret.index].takesCaret, let next = BlockOps.nextTextBlock(blocks, after: caret.index) {
+            focus(EditorCaret(index: next, offset: 0))
+        } else {
+            focus(caret)
+        }
         save()
     }
 

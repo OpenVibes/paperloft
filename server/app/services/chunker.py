@@ -9,6 +9,8 @@ DEFAULT_TARGET_CHARS = 1200
 DEFAULT_MAX_CHARS = 2000
 DEFAULT_OVERLAP_CHARS = 150
 
+from app.services.tables import WIDTHS_RE
+
 _HEADING_RE = re.compile(r"^(#{1,3}) (.*)$")
 _FENCE_OPEN_RE = re.compile(r"^(```+|~~~+)(.*)$")
 _TODO_RE = re.compile(r"^( *)- \[([ xX])\](?: (.*)|$)$")
@@ -307,12 +309,18 @@ def parse_markdown(content: str) -> list[MarkdownBlock]:
             i = j
             continue
 
+        # A table's column widths are layout, not text: they are not indexed.
+        if WIDTHS_RE.match(line):
+            i += 1
+            continue
+
         # Paragraph (consecutive non-blank lines that don't start another block)
         p_lines: list[str] = [line.rstrip()]
         p_end = end
         j = i + 1
         while j < n and not _is_block_starter(lines[j][0]):
-            p_lines.append(lines[j][0].rstrip())
+            if not WIDTHS_RE.match(lines[j][0]):
+                p_lines.append(lines[j][0].rstrip())
             p_end = lines[j][2]
             j += 1
         blocks.append(ParagraphBlock(lines=tuple(p_lines), start=start, end=p_end))

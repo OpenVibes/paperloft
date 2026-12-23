@@ -29,6 +29,8 @@ enum SelfTest {
                 if !ok { failures += 1 }
             }
             @MainActor func settle(_ ms: Int = 200) async {
+                // Undo groups close when an event comes in, so let one through.
+                if let e = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0) { NSApp.postEvent(e, atStart: false) }
                 try? await Task.sleep(for: .milliseconds(60))
                 // wait until every pending focus move has been applied and held keystrokes replayed
                 var waited = 0
@@ -53,7 +55,7 @@ enum SelfTest {
 
             setvbuf(stdout, nil, _IOLBF, 0)
             await settle(1200)
-            NSApp.activate(ignoringOtherApps: true)
+            if !AppDelegate.quiet { NSApp.activate(ignoringOtherApps: true) }
             NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
             await settle(300)
             if isLive { await runLive(model); return }
@@ -182,6 +184,10 @@ enum SelfTest {
             check("multi-line paste becomes blocks", model.editor.blocks.contains { $0.kind == .heading(2) && $0.text == "Pasted" } && model.editor.blocks.filter { $0.kind == .bullet }.count >= 3, "\(model.editor.blocks.map(\.kind))")
 
             await runTable(model, pageID: pageID, check: check, settle: settle)
+            await runLongPage(model, check: check, settle: settle)
+            await runPDF(model, check: check, settle: settle)
+            model.open(pageID)
+            await settle()
 
             // Autosave marked the page dirty and bumped the version
             let lp = model.store.page(id: pageID)!
@@ -206,6 +212,8 @@ enum SelfTest {
             guard let menu = NSApp.mainMenu?.items.compactMap(\.submenu).first(where: { m in m.items.contains { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == flags } }),
                   let i = menu.items.firstIndex(where: { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == flags }) else { print("FAIL no menu item \(key)"); return }
             menu.update()
+            // The menus only work for the app in front.
+            if AppDelegate.quiet { (NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.firstResponder as? TableCellNSTextView)?.undo(nil); return }
             if !menu.items[i].isEnabled { print("FAIL menu item \(menu.items[i].title) is off") }
             menu.performActionForItem(at: i)
         }
@@ -214,15 +222,14 @@ enum SelfTest {
         editor.insertBlocks("| # | Name | What |\n|---:|---|---|\n| 1 | Watchkeep ✅ | Keeps things → up |\n| 2 | Voxdrop | Voice memo |\n", at: nil, undoName: "Insert")
         await settle(900)
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }), let content = window.contentView else { return }
-        func cells() -> [CellID: TableCellNSTextView] {
-            var out: [CellID: TableCellNSTextView] = [:], stack: [NSView] = [content]
-            while let v = stack.popLast() {
-                if let c = v as? TableCellNSTextView { out[c.cell] = c }
-                stack += v.subviews
-            }
-            return out
+        func gridView() -> TableGridView? {
+            var stack: [NSView] = [content]
+            while let v = stack.popLast() { if let g = v as? TableGridView { return g }; stack += v.subviews }
+            return nil
         }
-        func cell(_ r: Int, _ c: Int) -> TableCellNSTextView? { cells()[CellID(row: r, col: c)] }
+        /// The text view of a cell, as a click in it makes it.
+        func cell(_ r: Int, _ c: Int) -> TableCellNSTextView? { gridView()?.makeLive(CellID(row: r, col: c)) }
+        func liveCount() -> Int { gridView()?.subviews.filter { $0 is TableCellNSTextView }.count ?? -1 }
         func grid() -> MarkdownTable? { editor.blocks.first { $0.kind == .table }.flatMap { editor.table(of: $0) } }
         /// A real press, drag and release between two points of two cells.
         func drag(_ a: TableCellNSTextView, _ pa: NSPoint, _ b: TableCellNSTextView, _ pb: NSPoint, clicks: Int = 1) {
@@ -232,11 +239,14 @@ enum SelfTest {
             }
             NSApp.postEvent(event(.leftMouseDragged, b, pb), atStart: false)
             NSApp.postEvent(event(.leftMouseUp, b, pb), atStart: false)
-            a.mouseDown(with: event(.leftMouseDown, a, pa))
+            let down = event(.leftMouseDown, a, pa)
+            a.mouseDown(with: down)
         }
-        check("table shows a text view per cell", cells().count == 9, "\(cells().count)")
+        check("an untouched table has no text views", liveCount() == 0 && gridView()?.table.rows.count == 2, "\(liveCount())")
         guard let name = cell(0, 1), let what = cell(0, 2), let vox = cell(1, 1) else { check("cells exist", false, ""); return }
         check("a cell fills its row", abs(name.bounds.height - what.bounds.height) < 1, "\(name.bounds) \(what.bounds)")
+        let vis = TextLayout.styled("Keeps **things** up", base: TableBlockView.attributes(header: false))
+        check("drawn text hides its marks", vis.attribute(.foregroundColor, at: 6, effectiveRange: nil) as? NSColor == .clear, "")
 
         // Drag over the text of one cell
         let mid = name.bounds.midY
@@ -311,14 +321,18 @@ enum SelfTest {
         await settle(300)
         check("the rest of the page is untouched", (model.store.page(id: pageID)?.page.content ?? "") == before, "")
 
-        // A big table has to open quickly
+        await runGrid(model, window: window, grid: gridView, table: grid, check: check, settle: settle)
+
+        // A big table has to open quickly, and only its visible rows may exist
         let big = MarkdownTable(header: (1...8).map { "Column \($0)" }, rows: (1...100).map { r in (1...8).map { "Row \(r) cell \($0)" } })
         let start = Date()
         editor.insertBlocks(big.serialize() + "\n", at: nil, undoName: "Insert")
         var waited = 0
-        while cells().count < 808, waited < 8000 { try? await Task.sleep(for: .milliseconds(20)); waited += 20 }
+        while gridView()?.table.rows.count != 100, waited < 8000 { try? await Task.sleep(for: .milliseconds(5)); waited += 5 }
         print("note: 100 x 8 table took \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-        check("100-row table opens", cells().count == 808, "\(cells().count)")
+        await settle(300)
+        let shownRows = gridView()?.subviews.filter { $0 is TableRowView && !$0.isHidden }.count ?? 0
+        check("100-row table opens with only the rows on screen", shownRows > 5 && shownRows < 60, "\(shownRows)")
         if let c = cell(50, 3) {
             c.controller?.focus(c.cell)
             let t0 = Date()
@@ -326,6 +340,156 @@ enum SelfTest {
             print("note: a keystroke in it takes \(Int(Date().timeIntervalSince(t0) * 1000) / 6) ms")
         }
         if let t = editor.blocks.first(where: { $0.kind == .table }) { editor.deleteBlock(t.id) }
+        await settle(300)
+    }
+
+    /// Dragging a column's edge, and a checkbox, with real mouse events.
+    @MainActor
+    private static func runGrid(_ model: AppModel, window: NSWindow, grid gridView: @escaping () -> TableGridView?, table: @escaping () -> MarkdownTable?,
+                                check: (String, Bool, @autoclosure () -> String) -> Void, settle: @MainActor (Int) async -> Void) async {
+        let editor = model.editor
+        editor.insertBlocks("| Task | Done | Note |\n|---|---|---|\n| One | [ ] | A longer note that has to wrap when its column gets narrow |\n| Two | [x] ok | b |\n", at: nil, undoName: "Insert")
+        await settle(700)
+        guard let g = gridView() else { check("grid exists", false, ""); return }
+        func event(_ t: NSEvent.EventType, _ p: NSPoint, clicks: Int = 1) -> NSEvent {
+            NSEvent.mouseEvent(with: t, location: g.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!
+        }
+        let before = zip(g.xs, g.xs.dropFirst()).map { $1 - $0 }, h = g.size.height
+        let edge = NSPoint(x: g.xs[1], y: 12)
+        check("a column edge is found in the header only", g.resizeColumn(at: edge) == 0 && g.resizeColumn(at: NSPoint(x: g.xs[1], y: g.ys[1] + 6)) == nil, "")
+        g.mouseDown(with: event(.leftMouseDown, edge))
+        for d in stride(from: 10, through: 90, by: 10) { g.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: edge.x + CGFloat(d), y: 12))); await settle(20) }
+        check("the column follows the pointer", abs(g.xs[1] - before[0] - 90) < 1.5, "\(g.xs) \(before)")
+        check("nothing is saved while dragging", table()?.widths == [nil, nil, nil], "\(table()?.widths ?? [])")
+        g.mouseUp(with: event(.leftMouseUp, NSPoint(x: edge.x + 90, y: 12)))
+        await settle(300)
+        check("the width is saved, the others keep theirs", table()?.widths == [Int(before[0]) + 90, Int(before[1]), Int(before[2])], "\(table()?.widths ?? []) \(before)")
+        // The last column, made narrow: its text wraps and the row grows.
+        let last = NSPoint(x: g.xs[3] - 1, y: 12)
+        g.mouseDown(with: event(.leftMouseDown, last))
+        g.mouseDragged(with: event(.leftMouseDragged, NSPoint(x: last.x - before[2] + 90, y: 12)))
+        await settle(60)
+        g.mouseUp(with: event(.leftMouseUp, NSPoint(x: last.x - before[2] + 90, y: 12)))
+        await settle(300)
+        check("a narrow column wraps its text", g.size.height > h + 30 && abs(g.frame.height - g.size.height) < 1, "\(h) \(g.size) \(g.frame)")
+        editor.undoManager.undo()
+        await settle(300)
+        check("undo takes back one resize", table()?.widths.last == Int(before[2]) && abs(g.size.height - h) < 1, "\(table()?.widths ?? []) \(g.size)")
+        g.mouseDown(with: event(.leftMouseDown, NSPoint(x: g.xs[1], y: 12), clicks: 2))
+        await settle(300)
+        check("double-click fits the column to its text", (table()?.widths[0] ?? 999) < Int(before[0]) + 1, "\(table()?.widths ?? [])")
+        g.controller?.resetWidths()
+        await settle(300)
+        check("widths can be reset", table()?.widths == [nil, nil, nil] && (0..<3).allSatisfy { abs(g.xs[$0 + 1] - g.xs[$0] - before[$0]) < 1 }, "\(g.xs)")
+        // Tick a box by clicking it
+        let box = g.checkboxRect(CellID(row: 0, col: 1))
+        NSApp.postEvent(event(.leftMouseUp, NSPoint(x: box.midX, y: box.midY)), atStart: false)
+        g.mouseDown(with: event(.leftMouseDown, NSPoint(x: box.midX, y: box.midY)))
+        await settle(300)
+        check("a click ticks a drawn checkbox", table()?.rows[0][1] == "[x]", "\(table()?.rows ?? [])")
+        if let t = editor.blocks.first(where: { $0.kind == .table }) { editor.deleteBlock(t.id) }
+        await settle(300)
+    }
+
+    /// A long page: only what is near the screen exists, nothing jumps, and the caret survives scrolling.
+    @MainActor
+    private static func runLongPage(_ model: AppModel, check: (String, Bool, @autoclosure () -> String) -> Void, settle: @MainActor (Int) async -> Void) async {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }), let content = window.contentView else { return }
+        var md = ""
+        for i in 0..<120 {
+            md += "## Part \(i)\n\nSome **bold** words, a [link](https://example.com/\(i)) and enough plain text after them to need a second line on any window this test runs in, whatever its size.\n\n- one\n- two\n  - deeper\n1. first\n\n- [ ] a task\n\n> a quote\n\n> [!NOTE]\n> a note\n\n```swift\nlet x = \(i)\nprint(x)\n```\n\n---\n\n"
+        }
+        let id = model.newPage(title: "Long page")
+        model.store.setContent(id: id, md)
+        model.editor.load(pageID: id)
+        await settle(900)
+        func all() -> [BlockNSTextView] {
+            var out: [BlockNSTextView] = [], stack: [NSView] = [content]
+            while let v = stack.popLast() { if let t = v as? BlockNSTextView, !t.isTitle { out.append(t) }; stack += v.subviews }
+            return out
+        }
+        func scroller() -> NSScrollView? { all().first?.enclosingScrollView }
+        let count = model.editor.blocks.count
+        check("a long page makes few text views", all().count > 5 && all().count < 160, "\(all().count) of \(count)")
+        guard let sv = scroller(), let doc = sv.documentView else { check("page scrolls", false, ""); return }
+        let total = doc.frame.height
+        // Caret in the third block, then far away and back
+        model.editor.focus(EditorCaret(index: 1, offset: 3))
+        await settle(300)
+        let caret = window.firstResponder as? BlockNSTextView
+        func go(_ y: CGFloat) async { sv.contentView.scroll(to: NSPoint(x: 0, y: y)); sv.reflectScrolledClipView(sv.contentView); await settle(260) }
+        var worst: CGFloat = 0
+        for f in [0.3, 0.55, 0.8, 1.0, 0.6, 0.2] { await go((doc.frame.height - sv.contentView.bounds.height) * f); worst = max(worst, abs(doc.frame.height - total)) }
+        check("the page keeps its height while scrolling", worst < 1.5, "off by \(worst)")
+        // Every row that exists must be exactly as high as the room kept for it.
+        var wrong = ""
+        for tv in all() where tv.window?.firstResponder !== tv {
+            let real = tv.height(forWidth: tv.bounds.width), kept = TextLayout.height(of: tv.blockKind, tv.string, width: tv.bounds.width)
+            if abs(real - kept) > 0.5 || abs(tv.frame.height - real) > 0.5 { wrong = "\(tv.blockKind) real \(real) kept \(kept) frame \(tv.frame.height)" }
+        }
+        check("kept heights match the real ones", wrong.isEmpty, wrong)
+        check("the caret stays in its block when scrolled away", caret != nil && window.firstResponder === caret && caret?.window != nil, "")
+        await go(0)
+        caret?.insertText("ok ", replacementRange: caret!.selectedRange())
+        await settle(300)
+        check("typing still works there", model.editor.blocks[1].text.contains("ok "), model.editor.blocks[1].text)
+        let far = model.editor.blocks.lastIndex { $0.kind == .quote } ?? 0
+        model.editor.focus(EditorCaret(index: far, offset: 0))
+        await settle(500)
+        check("a far block can take the caret", (window.firstResponder as? BlockNSTextView)?.blockID == model.editor.blocks[far].id, "")
+        model.moveToTrash(id)
+        await settle(300)
+    }
+
+    /// A PDF in the page: loaded, turned with the buttons' page number, and the wheel passes through until it is clicked.
+    @MainActor
+    private static func runPDF(_ model: AppModel, check: (String, Bool, @autoclosure () -> String) -> Void, settle: @MainActor (Int) async -> Void) async {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }), let content = window.contentView else { return }
+        check("the slash menu finds PDF import", SlashMenu.items(matching: "pdf").first?.id == "pdf", "")
+        let id = "0f0f0f0f-2222-4222-8333-444455556666"
+        UserDefaults.standard.removeObject(forKey: "pdf.closed.\(id)")
+        await FileCache.shared.store(Snapshot.demoPDF(), id: id)
+        let page = model.newPage(title: "With a PDF")
+        let link = "[📄 Tomatoes.pdf](nsfile://\(id))"
+        model.store.setContent(id: page, "Above\n\n\(link)\n\n" + String(repeating: "Below, enough text to scroll.\n\n", count: 160))
+        model.editor.load(pageID: page)
+        func find() -> InlinePDFView? {
+            var stack: [NSView] = [content]
+            while let v = stack.popLast() { if let p = v as? InlinePDFView { return p }; stack += v.subviews }
+            return nil
+        }
+        var waited = 0
+        while find()?.document == nil, waited < 4000 { try? await Task.sleep(for: .milliseconds(50)); waited += 50 }
+        await settle(500)
+        guard let pdf = find(), let outer = pdf.enclosingScrollView else { check("the PDF shows in the page", false, ""); return }
+        check("the PDF shows in the page", pdf.document?.pageCount == 3, "")
+        func inner(_ v: NSView) -> NSScrollView? { (v as? NSScrollView) ?? v.subviews.lazy.compactMap { inner($0) }.first }
+        func wheel() -> NSEvent { NSEvent(cgEvent: CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -120, wheel2: 0, wheel3: 0)!)! }
+        let y0 = outer.contentView.bounds.minY, p0 = inner(pdf)!.contentView.bounds.minY
+        pdf.scrollWheel(with: wheel())
+        await settle(300)
+        check("the wheel scrolls the page past a PDF", outer.contentView.bounds.minY > y0 + 20 && inner(pdf)!.contentView.bounds.minY == p0, "\(outer.contentView.bounds.minY) \(y0)")
+        outer.contentView.scroll(to: .zero); outer.reflectScrolledClipView(outer.contentView)
+        await settle(300)
+        pdf.go(to: pdf.document!.page(at: 2)!)
+        await settle(300)
+        check("the PDF can turn to another page", pdf.currentPage === pdf.document?.page(at: 2), "")
+        // Far away it is unloaded, and comes back on the same page.
+        outer.contentView.scroll(to: NSPoint(x: 0, y: outer.documentView!.frame.height - outer.contentView.bounds.height)); outer.reflectScrolledClipView(outer.contentView)
+        await settle(400)
+        let gone = find() == nil
+        outer.contentView.scroll(to: .zero); outer.reflectScrolledClipView(outer.contentView)
+        await settle(600)
+        let back = find()
+        check("a PDF out of sight is unloaded and remembers its page", gone && back != nil && back?.currentPage === back?.document?.page(at: 2), "gone \(gone) page \(String(describing: back?.currentPage?.label))")
+        let other = "[📄 Again.pdf](nsfile://\(id))"
+        model.editor.insertBlocks(other + "\n", at: model.editor.blocks.first?.id, undoName: "Upload")
+        await settle(400)
+        let at = model.editor.blocks.firstIndex { $0.text == other } ?? -9
+        check("importing a PDF puts the caret after it", model.editor.blocks[at].kind == .pdf && (window.firstResponder as? BlockNSTextView)?.blockID == model.editor.blocks[safe: at + 2]?.id, "\(at) \(model.editor.blocks.prefix(4).map(\.kind))")
+        check("the page's text still has the link", model.store.page(id: page)?.page.content.contains(link) == true, "")
+        model.moveToTrash(page)
         await settle(300)
     }
 

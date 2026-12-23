@@ -48,9 +48,9 @@ Markdown subset (all content uses canonical Markdown):
 - Lists: `- ` (2-space nesting), `1. ` (3-space nesting), `- [ ] ` / `- [x] ` (2-space nesting)
 - Quotes (`> `) and GitHub callouts (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`)
 - Fenced code blocks (```` ```lang ... ``` ````), images (`![alt](url)`), GFM pipe tables
-- Tables: the apps show pipe tables as real grids. Whenever you present structured data (comparisons, rankings, schedules, items with several attributes), use `create_table` to add one and `update_table` to change one; don't hand-write pipe tables or put them in code blocks. Keep cells short and put longer reasoning in a list under the table. A body cell that starts with `[ ]` (or `[x]` when done), alone or followed by a space and a label, is a checkbox the user can tick in the apps: use it for to-do or status columns (e.g. "Called", "Booked"). Tick one with `update_table` `set_cells`, rewriting `[ ]` as `[x]`.
+- Tables: the apps show pipe tables as real grids. Whenever you present structured data (comparisons, rankings, schedules, items with several attributes), use `create_table` to add one and `update_table` to change one; don't hand-write pipe tables or put them in code blocks. Keep cells short and put longer reasoning in a list under the table. A body cell that starts with `[ ]` (or `[x]` when done), alone or followed by a space and a label, is a checkbox the user can tick in the apps: use it for to-do or status columns (e.g. "Called", "Booked"). Tick one with `update_table` `set_cells`, rewriting `[ ]` as `[x]`. A line like `<!-- widths: 120 - 340 -->` right under a table holds the column widths the user set: leave it there.
 - Colors: `[text]{.red}` colors text, `[text]{.bg-yellow}` colors its background (both: `[text]{.red .bg-yellow}`), `==text==` is the yellow highlighter. Colors: gray, brown, orange, yellow, green, blue, purple, pink, red.
-- Uploaded files are linked as `nsfile://<file_id>`: `![alt](nsfile://<id>)` for images, `[📄 name](nsfile://<id>)` for PDFs. Use `import_text` with that id to read the text inside one, and `upload_file` to add a new one.
+- Uploaded files are linked as `nsfile://<file_id>`: `![alt](nsfile://<id>)` for images, `[📄 name](nsfile://<id>)` for PDFs (alone on a line it is shown as a PDF reader in the page). Use `import_text` with that id to read the text inside one, and `upload_file` to add a new one.
 - Inline: `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://...)`, and page links `[Title](page://<page-id>)`
 """
 
@@ -279,6 +279,8 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=False,
         ),
+        # `upload_file` takes a file as base64 (4/3 of its size); the library's own limit is about 4 MB.
+        max_request_body_size=fastapi_app.state.settings.max_upload_bytes * 4 // 3 + 1024 * 1024,
     )
 
     def _require_user() -> User:
@@ -985,8 +987,8 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             "Change a table that is already on a page, found by its number (1 = the first table on the "
             "page, in reading order; `read_page` shows them). Pass `columns` and/or `rows` to replace "
             "them, `append_rows` to add rows at the bottom, `set_cells` to change single cells, `align` "
-            "to change alignment, or `delete=true` to remove the table. The table is rewritten in the "
-            "canonical, column-aligned form."
+            "to change alignment, `column_widths` to size columns, or `delete=true` to remove the table. The "
+            "table is rewritten in the canonical, column-aligned form; widths the user set by dragging are kept."
         )
     )
     async def update_table(
@@ -1005,6 +1007,10 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             ),
         ] = None,
         align: Annotated[list[str] | None, Field(description="Per-column alignment: left, center, right, none.")] = None,
+        column_widths: Annotated[
+            list[int | None] | None,
+            Field(description="Column widths in points, 40-2000 (about 780 fit on a Mac page); null = automatic. [] resets all."),
+        ] = None,
         delete: Annotated[bool, Field(description="Remove the table from the page.")] = False,
     ) -> str:
         def change(content: str):  # type: ignore[no-untyped-def]
@@ -1026,6 +1032,10 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             body += [list(r) for r in (append_rows or [])]
             new_align = list(align) if align is not None else (list(t.align) if columns is None else [])
             new = _build_table(header, body, new_align)
+            if column_widths is not None:
+                new.widths = tables_service.Table(header=new.header, widths=list(column_widths)).widths
+            elif new.column_count == t.column_count:
+                new.widths = list(t.widths)
             for cell in set_cells or []:
                 if not isinstance(cell, dict) or "row" not in cell or "column" not in cell:
                     raise ToolError("Each set_cells item needs row, column and text.")

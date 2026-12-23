@@ -93,4 +93,47 @@ class MarkdownTableTest {
             t.serialize(),
         )
     }
+
+    // Column widths and PDF links: same text as the macOS WidthsAndPDFTests and the server tests.
+
+    private val sized = "| a   | b   |\n| --- | --- |\n| 1   | 2   |\n<!-- widths: 120 - -->"
+
+    @Test fun widthsRoundTripAndBelongToTheTable() {
+        val t = MarkdownTable.parse(sized)!!
+        assertEquals(listOf(120, null), t.widths)
+        assertEquals(listOf(listOf("1", "2")), t.rows)
+        assertEquals(sized, t.serialize())
+        assertEquals(sized.substringBeforeLast("\n"), MarkdownTable.withoutWidths(sized))
+        val page = "Before\n\n$sized\n\nAfter\n"
+        val blocks = MarkdownParser.parse(page)
+        assertEquals(3, blocks.size)
+        assertEquals(sized, (blocks[1] as MarkdownBlock.Table).rawMarkdown)
+        assertEquals(page, MarkdownSerializer.serialize(blocks))
+    }
+
+    @Test fun widthsFollowTheirColumns() {
+        var t = MarkdownTable.parse(sized)!!.withColumnInserted(0)
+        assertEquals(listOf(null, 120, null), t.widths)
+        t = t.withWidth(2, 5).withColumnRemoved(1)
+        assertEquals(listOf(null, 40), t.widths)
+        assertTrue("widths" !in t.withWidth(1, null).serialize())
+    }
+
+    @Test fun oddWidthLines() {
+        assertNull(MarkdownTable.parseWidths("<!-- widths: -->"))
+        assertNull(MarkdownTable.parseWidths("<!-- widths: 12px -->"))
+        assertNull(MarkdownTable.parseWidths("<!-- note -->"))
+        assertEquals(listOf(40, 2000), MarkdownTable.parseWidths("<!-- widths: 9 99999 -->"))
+        assertEquals(listOf(90, null), MarkdownTable.parse("| a | b |\n|---|---|\n<!-- widths: 90 -->")!!.widths)
+        assertEquals(listOf(90), MarkdownTable.parse("| a |\n|---|\n<!-- widths: 90 80 -->")!!.widths)
+    }
+
+    @Test fun pdfLinks() {
+        val link = "[📄 Paper one.pdf](nsfile://4cd02d65-ee64-49f3-b7ac-b6947011466f)"
+        assertEquals(PdfLink("Paper one.pdf", "4cd02d65-ee64-49f3-b7ac-b6947011466f"), PdfLink.parse(link))
+        assertNull(PdfLink.parse("See $link"))
+        assertNull(PdfLink.parse("[a](https://example.com/x.pdf)"))
+        val page = "Intro\n\n$link\n\nMore\n"
+        assertEquals(page, MarkdownSerializer.serialize(MarkdownParser.parse(page)))
+    }
 }

@@ -61,7 +61,9 @@ struct BlockTextView: NSViewRepresentable {
         guard let width = proposal.width, width >= 100, width.isFinite else {
             return CGSize(width: proposal.width.map { max($0, 0) } ?? 600, height: tv.lastHeight)
         }
-        let h = tv.height(forWidth: width)
+        // SwiftUI asks for several widths in a row. Only the text with the caret can differ from the
+        // remembered height (its Markdown marks show).
+        let h = tv.isTitle || tv.window?.firstResponder === tv ? tv.height(forWidth: width) : TextLayout.height(of: kind, text, width: width)
         tv.lastHeight = h
         return CGSize(width: width, height: h)
     }

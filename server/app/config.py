@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     embed_cache_size: int = Field(default=512, ge=16)
     port: int = 8800
     log_level: str = "INFO"
-    app_version: str = "0.3.0"
+    app_version: str = "0.4.0"
     max_request_body_bytes: int = 110 * 1024 * 1024
     files_dir: str = "/data/files"
     max_upload_bytes: int = Field(default=25 * 1024 * 1024, ge=1024)

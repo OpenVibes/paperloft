@@ -3,8 +3,8 @@
 # run only, then cached in AppIcon.icns; delete it after changing brand/make-brand.py) needs Pillow: pip3 install pillow
 set -e
 cd "$(dirname "$0")"
-VERSION=0.3.1
-BUILD=5
+VERSION=0.4.0
+BUILD=6
 APP="dist/Paperloft.app"
 DMG="dist/Paperloft-$VERSION.dmg"
 
@@ -16,7 +16,7 @@ if [ ! -f AppIcon.icns ]; then
   rm -rf AppIcon.iconset
 fi
 
-rm -rf dist
+rm -rf "$APP" "$DMG"   # older builds in dist/ stay
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/NotesSync "$APP/Contents/MacOS/Paperloft"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

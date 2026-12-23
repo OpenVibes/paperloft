@@ -12,14 +12,17 @@ public struct MarkdownTable: Equatable, Sendable {
     public var header: [String]
     public var align: [Align]
     public var rows: [[String]]
+    /// Column widths the user set by dragging, in points; nil = automatic.
+    public var widths: [Int?]
 
     public var columnCount: Int { header.count }
 
-    public init(header: [String], align: [Align]? = nil, rows: [[String]]) {
+    public init(header: [String], align: [Align]? = nil, rows: [[String]], widths: [Int?]? = nil) {
         let n = max(1, header.count, rows.map(\.count).max() ?? 0)
         self.header = Self.pad(header, n)
         self.align = Self.pad(align ?? [], n, with: .none)
         self.rows = rows.map { Self.pad($0, n) }
+        self.widths = Array(Self.pad(widths ?? [], n, with: nil).prefix(n))
     }
 
     /// An empty table with `columns` columns and `rows` body rows.
@@ -37,8 +40,51 @@ public struct MarkdownTable: Equatable, Sendable {
         guard lines.count >= 2, let aligns = delimiter(lines[1]) else { return nil }
         let header = splitRow(lines[0])
         guard !header.isEmpty else { return nil }
-        let body = lines.dropFirst(2).map(splitRow)
-        return MarkdownTable(header: header, align: aligns, rows: Array(body))
+        var body = lines.dropFirst(2)
+        let widths = body.last.flatMap(widths(inLine:))
+        if widths != nil { body.removeLast() }
+        return MarkdownTable(header: header, align: aligns, rows: body.map(splitRow), widths: widths)
+    }
+
+    /// Whether `parse` would find a table, without reading its rows.
+    public static func isTable(_ text: String) -> Bool {
+        var lines: [Substring] = []
+        for l in text.split(separator: "\n", omittingEmptySubsequences: true) where !l.allSatisfy({ $0 == " " || $0 == "\t" }) {
+            lines.append(l)
+            if lines.count == 2 { break }
+        }
+        return lines.count == 2 && delimiter(String(lines[1])) != nil
+    }
+
+    // MARK: Column widths (CONTRACT §3)
+
+    public static let widthRange = 40...2000
+
+    /// `<!-- widths: 120 - 340 -->`, the line right under a table: one number (points) or `-` (automatic)
+    /// per column. Markdown elsewhere treats it as a comment. Nil for any other line.
+    public static func widths(inLine line: String) -> [Int?]? {
+        guard line.hasPrefix("<!-- widths:") else { return nil }
+        let t = line.trimmingTrailingWhitespace()
+        guard t.hasSuffix("-->"), t.count > 15 else { return nil }
+        let parts = t.dropFirst(12).dropLast(3).split(separator: " ")
+        guard !parts.isEmpty else { return nil }
+        var out: [Int?] = []
+        for p in parts {
+            if p == "-" { out.append(nil); continue }
+            guard p.count <= 5, p.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(p) else { return nil }
+            out.append(min(max(n, widthRange.lowerBound), widthRange.upperBound))
+        }
+        return out
+    }
+
+    /// The table as other apps should get it: without the widths line.
+    public static func withoutWidths(_ text: String) -> String {
+        text.components(separatedBy: "\n").filter { widths(inLine: $0) == nil }.joined(separator: "\n")
+    }
+
+    public mutating func setWidth(_ col: Int, _ width: Int?) {
+        guard widths.indices.contains(col) else { return }
+        widths[col] = width.map { min(max($0, Self.widthRange.lowerBound), Self.widthRange.upperBound) }
     }
 
     private static func delimiter(_ line: String) -> [Align]? {
@@ -125,7 +171,11 @@ public struct MarkdownTable: Equatable, Sendable {
             case .center: return ":" + String(repeating: "-", count: w - 2) + ":"
             }
         }.joined(separator: " | ") + " |"
-        return ([line(head), delim] + body.map(line)).joined(separator: "\n")
+        var out = [line(head), delim] + body.map(line)
+        if widths.contains(where: { $0 != nil }) {
+            out.append("<!-- widths: " + widths.map { $0.map(String.init) ?? "-" }.joined(separator: " ") + " -->")
+        }
+        return out.joined(separator: "\n")
     }
 
     /// Backticks that open no code span are written as `` \` ``; a bare one would make `splitRow` read
@@ -220,6 +270,7 @@ public struct MarkdownTable: Equatable, Sendable {
         let i = min(max(0, index), columnCount)
         header.insert("", at: i)
         align.insert(.none, at: i)
+        widths.insert(nil, at: i)
         for r in rows.indices { rows[r].insert("", at: i) }
     }
 
@@ -227,6 +278,7 @@ public struct MarkdownTable: Equatable, Sendable {
         guard columnCount > 1, index >= 0, index < columnCount else { return }
         header.remove(at: index)
         align.remove(at: index)
+        widths.remove(at: index)
         for r in rows.indices { rows[r].remove(at: index) }
     }
 

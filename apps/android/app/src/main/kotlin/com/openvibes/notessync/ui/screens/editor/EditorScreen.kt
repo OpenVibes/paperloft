@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Refresh
@@ -60,6 +62,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,11 +74,14 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openvibes.notessync.data.repository.PageTreeHelper
 import com.openvibes.notessync.markdown.BlockTargetType
+import com.openvibes.notessync.markdown.MarkdownBlock
+import com.openvibes.notessync.markdown.MarkdownTable
 import com.openvibes.notessync.ui.components.ConflictBadge
 import com.openvibes.notessync.ui.components.EmojiPickerSheet
 import com.openvibes.notessync.ui.components.Cover
@@ -85,6 +91,10 @@ import com.openvibes.notessync.ui.components.CoverPreset
 import androidx.compose.ui.layout.layout
 import com.openvibes.notessync.ui.components.HighlightedSnippetText
 import com.openvibes.notessync.ui.components.PagePickerDialog
+import com.openvibes.notessync.ui.components.TableFooter
+import com.openvibes.notessync.ui.components.TableRow
+import com.openvibes.notessync.ui.components.TableUi
+import com.openvibes.notessync.ui.components.rememberTableWidths
 import com.openvibes.notessync.util.TimeUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -120,6 +130,9 @@ fun EditorScreen(
     val pickFilesToUpload = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.uploadFiles(context.contentResolver, uris)
     }
+    val pickPdfs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.uploadFiles(context.contentResolver, uris)
+    }
     val pickCoverPicture = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.uploadCover(context.contentResolver, uri)
     }
@@ -136,6 +149,11 @@ fun EditorScreen(
         clearSlashCommand()
         viewModel.rememberFileAnchor()
         pickFilesToUpload.launch(fileTypes)
+    }
+    val startPdf = {
+        clearSlashCommand()
+        viewModel.rememberFileAnchor()
+        pickPdfs.launch(arrayOf("application/pdf"))
     }
     val startImport = {
         clearSlashCommand()
@@ -246,6 +264,14 @@ fun EditorScreen(
                                     },
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Import PDF") },
+                                    leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        startPdf()
+                                    },
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Move to…") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
                                     onClick = {
@@ -327,6 +353,7 @@ fun EditorScreen(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             onUploadFile = startUpload,
                             onImportText = startImport,
+                            onImportPdf = startPdf,
                         )
                     }
                     FormattingToolbar(
@@ -384,11 +411,33 @@ fun EditorScreen(
         }
 
         val listState = rememberLazyListState()
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+        val columnWidth = maxWidth - 40.dp
+        // Every table's rows are items of this list of their own, so a table of any size costs only the rows on
+        // screen. What the user does in a table is kept here, outside the rows.
+        val tables = remember { mutableMapOf<String, TableUi>() }
+        val grids = HashMap<String, MarkdownTable>()
+        val gridWidths = HashMap<String, List<Dp>>()
+        for (block in state.blocks) {
+            if (block !is MarkdownBlock.Table) continue
+            key(block.id) {
+                val ui = tables.getOrPut(block.id) { TableUi() }
+                val table = remember(block.rawMarkdown) { MarkdownTable.parse(block.rawMarkdown) }
+                if (table != null && !ui.raw) {
+                    ui.table = table
+                    ui.onChange = { viewModel.updateTableBlock(block.id, it.serialize()) }
+                    grids[block.id] = table
+                    gridWidths[block.id] = rememberTableWidths(table, columnWidth)
+                }
+            }
+        }
+
         LaunchedEffect(state.focusedBlockId) {
             val fid = state.focusedBlockId ?: return@LaunchedEffect
             val blockIdx = state.blocks.indexOfFirst { it.id == fid }
             if (blockIdx >= 0) {
-                val itemIndex = blockIdx + 1 // header is item 0
+                // The header is item 0; a grid is its header row, its rows and the buttons under it.
+                val itemIndex = 1 + state.blocks.take(blockIdx).sumOf { b -> grids[b.id]?.let { it.rows.size + 2 } ?: 1 }
                 val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == itemIndex }
                 if (!isVisible) {
                     listState.animateScrollToItem(itemIndex)
@@ -398,11 +447,8 @@ fun EditorScreen(
 
         LazyColumn(
             state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // Header: Cover + Icon + Large Title + Meta
             item(key = "page-header") {
@@ -499,8 +545,22 @@ fun EditorScreen(
             }
 
             // Block list
-            items(state.blocks, key = { it.id }) { block ->
-                BlockRow(
+            for (block in state.blocks) {
+                val table = grids[block.id]
+                val ui = tables[block.id]
+                val widths = gridWidths[block.id]
+                if (table != null && ui != null && widths != null) {
+                    items(table.rows.size + 1, key = { "${block.id}:$it" }, contentType = { if (it == 0) "table-head" else "table-row" }) { n ->
+                        Box(Modifier.padding(top = if (n == 0) 6.dp else 0.dp)) {
+                            TableRow(ui, table, n - 1, widths, onOpenPage, editable = true)
+                        }
+                    }
+                    item(key = "${block.id}:end", contentType = "table-end") {
+                        TableFooter(ui, table, onEditRaw = { ui.raw = true }, onDelete = { viewModel.removeBlock(block.id) })
+                    }
+                    continue
+                }
+                item(key = block.id, contentType = block::class) { Box(Modifier.padding(vertical = 2.dp)) { BlockRow(
                     block = block,
                     isFocused = state.focusedBlockId == block.id,
                     keepMountedForHandoff = state.focusHandoff?.fromBlockId == block.id,
@@ -519,8 +579,8 @@ fun EditorScreen(
                     onUpdateCalloutType = { type -> viewModel.updateCalloutType(block.id, type) },
                     onEditImage = { alt, url -> viewModel.updateImageBlock(block.id, alt, url) },
                     onDeleteBlock = { viewModel.removeBlock(block.id) },
-                    onUpdateTable = { md -> viewModel.updateTableBlock(block.id, md) },
-                )
+                    onShowTable = { tables[block.id]?.raw = false },
+                ) } }
             }
 
             // Tap-to-continue area below blocks
@@ -711,6 +771,7 @@ fun EditorScreen(
                 }
                 Spacer(Modifier.height(36.dp))
             }
+        }
         }
     }
 

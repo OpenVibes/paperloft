@@ -4,8 +4,21 @@ import NotesSyncCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if Self.quiet { Self.hideWindows(); return }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// `NOTESSYNC_QUIET=1` with a development aid (snapshot, self test, benchmark): no Dock icon, no focus
+    /// taken, the window behind the others at the edge of the screen, so someone can keep working on the same Mac.
+    static let quiet = ProcessInfo.processInfo.environment["NOTESSYNC_QUIET"] != nil
+
+    @MainActor
+    static func hideWindows() {
+        NSApp.setActivationPolicy(.accessory)
+        func away() { for w in NSApp.windows where w.frame.origin.x > -1000 && w.canBecomeMain { w.setFrameOrigin(NSPoint(x: -20_000, y: 200)); w.orderBack(nil) } }
+        away()
+        _ = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: nil) { _ in MainActor.assumeIsolated { away() } }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -17,10 +30,11 @@ struct NotesSyncApp: App {
     @State private var model: AppModel
 
     init() {
-        let m = Snapshot.isActive ? Snapshot.makeModel() : (SelfTest.isActive ? SelfTest.makeModel() : AppModel.live())
+        let m = Snapshot.isActive ? Snapshot.makeModel() : SelfTest.isActive ? SelfTest.makeModel() : Perf.isActive ? Perf.makeModel() : AppModel.live()
         _model = State(initialValue: m)
         if Snapshot.isActive { Snapshot.schedule(m) }
         if SelfTest.isActive { SelfTest.schedule(m) }
+        if Perf.isActive { Perf.schedule(m) }
     }
 
     var body: some Scene {
@@ -68,7 +82,10 @@ private struct NotesSyncCommands: Commands {
             Button("Trash") { model.select(.trash) }
         }
         CommandMenu("Insert") {
-            Button("Image or PDF…") { model.chooseFilesToUpload(at: model.editor.caretBlockID) }
+            Button("PDF…") { model.choosePDFs(at: model.editor.caretBlockID) }
+                .keyboardShortcut("p", modifiers: [.command, .option])
+                .disabled(model.currentPageID == nil || model.editor.readOnly)
+            Button("Picture or PDF…") { model.chooseFilesToUpload(at: model.editor.caretBlockID) }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(model.currentPageID == nil || model.editor.readOnly)
             Button("Text from Image or PDF…") { model.chooseFileToImportText(at: model.editor.caretBlockID) }

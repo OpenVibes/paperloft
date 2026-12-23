@@ -98,6 +98,9 @@ struct RootView: View {
                         .foregroundStyle(page.page.isFavorite ? Color.yellow : Color.primary)
                 }
                 .help(page.page.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+                Button { app.choosePDFs(at: app.editor.caretBlockID) } label: { Label("Import PDF", systemImage: "doc.badge.plus") }
+                    .help("Import a PDF into this page (⌥⌘P)")
+                    .disabled(app.editor.readOnly)
                 AIActionsMenu()
             }
             Button { app.showInspector.toggle() } label: { Image(systemName: "sidebar.right") }

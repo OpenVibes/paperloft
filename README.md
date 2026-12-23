@@ -42,11 +42,14 @@ Paperloft was called NotesSync AI before version 0.2.0.
   callouts, code blocks, dividers, images and PDFs. Markdown shortcuts (`# `, `- `, `1. `, `[] `,
   `> `, ```` ``` ````, `---`) and a `/` menu.
 - **Tables you edit cell by cell.** `/table` makes a grid: click a cell to type, Tab to the next
-  one, right-click (long-press on Android) to add, delete or align rows and columns.
+  one, right-click (long-press on Android) to add, delete or align rows and columns. Drag a column's
+  edge in the header to make it wider or narrower; double-click it on the Mac to fit the text.
 - **Colour and highlight.** Text and background colours and a highlighter, kept as plain
   Markdown (`[text]{.red}`, `==text==`).
 - **Pages in a tree.** Emoji icons, nested sub-pages you drag around, favorites, Trash with restore,
   and Cmd+K to jump anywhere.
+- **PDFs you read in the page.** Import one with `/pdf`, the toolbar, or by dropping it on the page: it
+  opens right there, page by page, and syncs to your other devices.
 - **Files.** Drop in an image or PDF; Import text reads the text out of it (the PDF's text layer,
   or Tesseract OCR for scans).
 
@@ -149,7 +152,7 @@ The Mac app can run it for you. The tools:
 |---|---|
 | `search_notes`, `read_page`, `list_pages`, `get_page_tree`, `list_recent`, `find_related` | Find and read pages (hybrid, keyword or semantic search). |
 | `create_page`, `update_page`, `edit_page`, `append_to_page`, `move_page`, `delete_page`, `restore_page` | Write and organise pages; `edit_page` applies exact find-and-replace edits all together or not at all. |
-| `create_table`, `update_table` | Add a table, or change one: replace rows, set single cells, add rows, realign, delete. |
+| `create_table`, `update_table` | Add a table, or change one: replace rows, set single cells, add rows, realign, set column widths, delete. |
 | `ask_notes` | A question answered only from your notes, with citations. |
 | `upload_file`, `import_text` | Attach an image or PDF, and read the text inside one. |
 | `get_note_taste`, `update_note_taste` | Read or change how you like your notes written. |

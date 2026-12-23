@@ -74,7 +74,7 @@ struct MarkdownView: View {
             } else {
                 Text(b.text).font(.system(size: fontSize - 1.5, design: .monospaced)).foregroundStyle(.secondary)
             }
-        case .image:
+        case .image, .pdf:
             Text(b.text).font(.system(size: fontSize - 1.5, design: .monospaced)).foregroundStyle(.secondary)
         case .paragraph:
             text(b.text)

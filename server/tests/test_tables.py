@@ -125,6 +125,14 @@ async def test_mcp_create_and_update_table(
                     assert t.align == ["right", "left", "right"]
                     assert t.rows[1] == ["2", "Voxdrop (voice)", "18"] and t.rows[2] == ["3", "Plugway", "17"]
 
+                    # Widths: set by an agent, kept by later edits, dropped when the columns change.
+                    wide = await s.call_tool("update_table", {"page_id": pid, "column_widths": [60, 300, None]})
+                    assert not wide.isError and "<!-- widths: 60 300 - -->" in _extract_text(wide), _extract_text(wide)
+                    kept = await s.call_tool("update_table", {"page_id": pid, "append_rows": [["4", "Seekbay", "16"]]})
+                    assert "| 4   | Seekbay" in _extract_text(kept) and "<!-- widths: 60 300 - -->" in _extract_text(kept)
+                    reset = await s.call_tool("update_table", {"page_id": pid, "column_widths": []})
+                    assert not reset.isError and "widths" not in _extract_text(reset)
+
                     bad = await s.call_tool("update_table", {"page_id": pid, "table_number": 2, "rows": []})
                     assert bad.isError and "there is no table 2" in _extract_text(bad)
                     too_wide = await s.call_tool("create_table", {"page_id": pid, "columns": ["a"], "rows": [["1", "2"]]})
@@ -134,3 +142,27 @@ async def test_mcp_create_and_update_table(
                     assert not gone.isError
                     page = _extract_text(await s.call_tool("read_page", {"page_id": pid}))
                     assert "| #" not in page and "Scored out of 20.\n\n## Later" in page
+
+
+# The same text as in the macOS and Android tests (WidthsAndPDFTests).
+SIZED = "| a   | b   |\n| --- | --- |\n| 1   | 2   |\n<!-- widths: 120 - -->"
+
+
+def test_column_widths_round_trip() -> None:
+    t = tables.parse(SIZED)
+    assert t is not None and t.widths == [120, None] and t.rows == [["1", "2"]]
+    assert t.serialize() == SIZED
+    assert tables.parse_widths("<!-- widths: -->") is None
+    assert tables.parse_widths("<!-- widths: 12px -->") is None
+    assert tables.Table(header=["a", "b"], widths=[9, 99999]).widths == [40, 2000]
+    assert tables.Table(header=["a"], widths=[90, 80]).widths == [90]
+
+
+def test_widths_belong_to_the_table_and_are_not_indexed() -> None:
+    from app.services.chunker import parse_markdown
+
+    page = f"Before\n\n{SIZED}\n\nAfter\n"
+    found = tables.find_tables(page)
+    assert len(found) == 1 and tables.replace_table(page, found[0], found[0].table) == page
+    text = "\n".join("\n".join(getattr(b, "lines", ())) for b in parse_markdown(page))
+    assert "| 1   | 2   |" in text and "widths" not in text and "After" in text

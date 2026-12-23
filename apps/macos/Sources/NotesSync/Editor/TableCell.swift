@@ -24,22 +24,25 @@ struct CellRange: Equatable {
 @MainActor
 @Observable
 final class TableController {
-    private(set) var active: CellID?
+    private(set) var active: CellID? {
+        didSet { if active != oldValue { for id in [active, oldValue].compactMap({ $0 }) { grid?.redraw(rows: id.row...id.row) } } }
+    }
     /// More than one cell, or nil.
     private(set) var range: CellRange? {
-        didSet { if (range == nil) != (oldValue == nil), let a = (range ?? oldValue)?.anchor { view(a)?.restyle() } }
+        didSet {
+            guard range != oldValue else { return }
+            for r in [range, oldValue].compactMap({ $0 }) { grid?.redraw(rows: r.rows) }
+            if (range == nil) != (oldValue == nil), let a = (range ?? oldValue)?.anchor { view(a)?.restyle() }
+        }
     }
 
     @ObservationIgnored weak var editor: EditorModel?
     @ObservationIgnored let blockID: UUID
-    @ObservationIgnored private var views: [CellID: WeakCell] = [:]
+    @ObservationIgnored weak var grid: TableGridView?
+    /// Column widths while an edge is being dragged; saved when the button is let go.
+    var draftWidths: [CGFloat]?
     /// A cell that gets the caret as soon as it exists (a row that was just added).
-    @ObservationIgnored private var pending: CellID?
-    /// The cell that lost the caret, and the event that took it (so ⇧-click knows where to start).
-    @ObservationIgnored private var left: (cell: CellID, event: NSEvent?)?
-
-    private struct WeakCell { weak var view: TableCellNSTextView? }
-
+    @ObservationIgnored private(set) var pending: CellID?
     init(editor: EditorModel, blockID: UUID) {
         self.editor = editor
         self.blockID = blockID
@@ -50,60 +53,36 @@ final class TableController {
 
     // MARK: Cells
 
-    func register(_ view: TableCellNSTextView) {
-        for (id, v) in views where v.view === view && id != view.cell { views[id] = nil }
-        views[view.cell] = WeakCell(view: view)
-    }
-
-    func unregister(_ view: TableCellNSTextView) {
-        if views[view.cell]?.view === view { views[view.cell] = nil }
-    }
-
-    func view(_ id: CellID) -> TableCellNSTextView? { views[id]?.view }
+    /// The text view of a cell that is being edited; the other cells are only drawn.
+    func view(_ id: CellID) -> TableCellNSTextView? { grid?.liveCell(id) }
 
     /// The cell at a point in the window, or the one nearest to it.
-    func cell(nearest p: NSPoint) -> CellID? {
-        var best: (CellID, CGFloat)?
-        for (id, w) in views {
-            guard let v = w.view, v.window != nil else { continue }
-            let r = v.convert(v.bounds, to: nil)
-            let dx = max(r.minX - p.x, 0, p.x - r.maxX), dy = max(r.minY - p.y, 0, p.y - r.maxY)
-            let d = dx * dx + dy * dy
-            if best == nil || d < best!.1 { best = (id, d) }
-        }
-        return best?.0
-    }
+    func cell(nearest p: NSPoint) -> CellID? { grid.map { $0.cell(at: $0.convert(p, from: nil)) } }
 
     // MARK: Caret
 
     func focus(_ id: CellID) {
         range = nil
-        guard let v = view(id), let window = v.window else { pending = id; return }
+        guard let grid, let window = grid.window, grid.has(id), let v = grid.makeLive(id) else { pending = id; return }
         pending = nil
         window.makeFirstResponder(v)
         v.setSelectedRange(NSRange(location: (v.string as NSString).length, length: 0))
-        v.scrollToVisible(v.bounds)
+        grid.scrollToVisible(grid.rect(id))
     }
 
-    func didAppear(_ view: TableCellNSTextView) {
-        guard pending == view.cell else { return }
-        DispatchQueue.main.async { [weak self, weak view] in
-            guard let self, let view, self.pending == view.cell else { return }
-            self.focus(view.cell)
-        }
+    func focusPending() {
+        guard let id = pending, let grid, grid.window != nil, grid.has(id) else { return }
+        focus(id)
     }
 
     func didFocus(_ id: CellID) { active = id }
 
     func didBlur(_ id: CellID) {
-        left = (id, NSApp.currentEvent)
         if active == id { active = nil }
         range = nil
         editor?.endCellEdit()
+        DispatchQueue.main.async { [weak self] in self?.grid?.retireIdleCells() }
     }
-
-    /// The cell the caret was in until this very click.
-    func cellLeft(by event: NSEvent) -> CellID? { left?.event === event ? left?.cell : nil }
 
     func endEditing() {
         range = nil
@@ -143,7 +122,7 @@ final class TableController {
 
     /// Selects from `anchor` to `head`. The caret stays in `anchor`, so the keyboard still goes there.
     func select(from anchor: CellID, to head: CellID) {
-        guard anchor != head, let v = view(anchor) else { range = nil; return }
+        guard anchor != head, let v = grid?.makeLive(anchor) else { range = nil; return }
         if v.window?.firstResponder !== v { v.window?.makeFirstResponder(v) }
         let at = v.selectedRange().location
         if v.selectedRange().length > 0 { v.setSelectedRange(NSRange(location: at, length: 0)) }
@@ -158,8 +137,9 @@ final class TableController {
     }
 
     private func selectBox(_ a: CellID, _ b: CellID) {
-        if a == b, let v = view(a) {
+        if a == b {
             focus(a)
+            guard let v = view(a) else { return }
             v.setSelectedRange(NSRange(location: 0, length: (v.string as NSString).length))
         } else {
             select(from: a, to: b)
@@ -193,13 +173,10 @@ final class TableController {
 
     /// Where the selected cells are on screen.
     func rangeScreenRect() -> NSRect? {
-        guard let range else { return nil }
-        var out = NSRect.null
-        for id in range.cells {
-            guard let v = view(id), let w = v.window else { continue }
-            out = out.union(w.convertToScreen(v.convert(v.bounds, to: nil)))
-        }
-        return out.isNull ? nil : out
+        guard let range, let grid, let w = grid.window else { return nil }
+        let r = grid.rect(CellID(row: range.rows.lowerBound, col: range.cols.lowerBound))
+            .union(grid.rect(CellID(row: range.rows.upperBound, col: range.cols.upperBound)))
+        return w.convertToScreen(grid.convert(r, to: nil))
     }
 
     // MARK: Changing the selected cells
@@ -307,6 +284,27 @@ final class TableController {
         editor?.setTable(blockID, t, undoName: name)
     }
 
+    // MARK: Column widths
+
+    func commitWidths() {
+        guard let w = draftWidths else { return }
+        mutate("Resize Column") { t in for c in w.indices { t.setWidth(c, Int(w[c].rounded())) } }
+        draftWidths = nil
+    }
+
+    /// Double-click on a column's edge: as wide as its longest line, within reason.
+    func fitColumn(_ col: Int) {
+        guard let t = table, let grid, t.header.indices.contains(col) else { return }
+        let w = TableBlockView.naturalWidth(t, col, size: TableBlockView.fontSize, padding: TableBlockView.cellPadH, min: 56, max: 720)
+        var all = zip(grid.xs, grid.xs.dropFirst()).map { $1 - $0 }
+        guard all.indices.contains(col) else { return }
+        all[col] = w
+        mutate("Resize Column") { t in for c in all.indices { t.setWidth(c, Int(all[c].rounded())) } }
+    }
+
+    var hasWidths: Bool { table?.widths.contains { $0 != nil } == true }
+    func resetWidths() { mutate("Reset Column Widths") { t in for c in t.widths.indices { t.setWidth(c, nil) } } }
+
     // MARK: Right-click menu
 
     func menu(for id: CellID) -> NSMenu {
@@ -368,6 +366,8 @@ final class TableController {
                     add(a == .none ? "Default" : a.rawValue.capitalized, to: sub) { self.mutate("Align Column") { $0.setAlign(id.col, a) } }
                 }
             }
+            add("Fit Column to Text") { self.fitColumn(id.col) }
+            if hasWidths { add("Reset Column Widths") { self.resetWidths() } }
         }
         m.addItem(.separator())
         add("Copy Table as Markdown") { self.copyTable() }
@@ -381,7 +381,7 @@ final class TableController {
     func copyTable() {
         guard let editor, let i = editor.index(of: blockID) else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(editor.blocks[i].text, forType: .string)
+        NSPasteboard.general.setString(MarkdownTable.withoutWidths(editor.blocks[i].text), forType: .string)
     }
 }
 
@@ -459,7 +459,7 @@ final class TableCellNSTextView: BlockNSTextView {
     static func makeCell() -> TableCellNSTextView {
         let tv = withTextContainer { TableCellNSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 32), textContainer: $0) }
         tv.allowsUndo = false
-        tv.isContinuousSpellCheckingEnabled = false
+        tv.textContainerInset = NSSize(width: TableBlockView.cellPadH, height: TableBlockView.cellPadV)
         return tv
     }
 
@@ -471,7 +471,7 @@ final class TableCellNSTextView: BlockNSTextView {
     override func restyle() {
         super.restyle()
         // Showing or hiding the Markdown marks around the caret can change where the text wraps.
-        if bounds.width > 40, abs(height(forWidth: bounds.width) - lastHeight) > 0.5 { invalidateIntrinsicContentSize() }
+        controller?.grid?.liveCellChanged(self)
     }
 
     // MARK: Undo
@@ -491,15 +491,9 @@ final class TableCellNSTextView: BlockNSTextView {
 
     // MARK: Focus
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { controller?.didAppear(self) }
-    }
-
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok {
-            isContinuousSpellCheckingEnabled = true
             controller?.didFocus(cell)
         }
         return ok
@@ -508,7 +502,6 @@ final class TableCellNSTextView: BlockNSTextView {
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
         if ok {
-            isContinuousSpellCheckingEnabled = false
             if selectedRange().length > 0 { setSelectedRange(NSRange(location: selectedRange().location, length: 0)) }
             controller?.didBlur(cell)
         }
@@ -521,7 +514,7 @@ final class TableCellNSTextView: BlockNSTextView {
         guard let controller, let window else { super.mouseDown(with: event); return }
         if openLink(at: event) { return }
         if event.modifierFlags.contains(.shift) {
-            if let from = controller.cellLeft(by: event) ?? controller.range?.anchor, from != cell {
+            if let from = controller.range?.anchor ?? controller.active, from != cell {
                 controller.select(from: from, to: cell)
                 controller.showFormatBar()
                 return
@@ -651,121 +644,5 @@ final class TableCellNSTextView: BlockNSTextView {
 
     override func promptLink(_ sender: Any?) {
         if controller?.range != nil { NSSound.beep() } else { super.promptLink(sender) }
-    }
-}
-
-struct TableCellText: NSViewRepresentable {
-    let controller: TableController
-    let id: CellID
-    let text: String
-    var marker: String? = nil
-    let align: MarkdownTable.Align
-    let editable: Bool
-
-    func makeNSView(context: Context) -> TableCellNSTextView {
-        let tv = TableCellNSTextView.makeCell()
-        tv.blockKind = .paragraph
-        tv.textContainerInset = NSSize(width: TableBlockView.cellPadH, height: TableBlockView.cellPadV)
-        tv.delegate = context.coordinator
-        tv.string = text
-        update(tv)
-        tv.restyle()
-        return tv
-    }
-
-    func updateNSView(_ tv: TableCellNSTextView, context: Context) {
-        var changed = tv.cell != id || tv.align != align
-        update(tv)
-        if tv.string != text {
-            let at = tv.selectedRange().location
-            tv.string = text
-            tv.setSelectedRange(NSRange(location: min(at, (text as NSString).length), length: 0))
-            changed = true
-        }
-        if changed { tv.restyle() }
-    }
-
-    private func update(_ tv: TableCellNSTextView) {
-        tv.controller = controller
-        tv.editor = controller.editor
-        tv.blockID = controller.blockID
-        tv.cell = id
-        tv.align = align
-        tv.marker = marker
-        tv.isEditable = editable
-        tv.setAccessibilityLabel(id.row < 0 ? "Header, column \(id.col + 1)" : "Row \(id.row + 1), column \(id.col + 1)")
-        controller.register(tv)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView tv: TableCellNSTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width >= 40, width.isFinite else {
-            return CGSize(width: proposal.width.map { max($0, 0) } ?? 120, height: tv.lastHeight)
-        }
-        let h = tv.height(forWidth: width)
-        tv.lastHeight = h
-        // Fills its row, so a click anywhere in the cell lands in the text.
-        let row = proposal.height.flatMap { $0.isFinite ? $0 : nil } ?? 0
-        return CGSize(width: width, height: max(h, row))
-    }
-
-    static func dismantleNSView(_ tv: TableCellNSTextView, coordinator: Coordinator) {
-        tv.controller?.unregister(tv)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        func textDidChange(_ notification: Notification) {
-            guard let tv = notification.object as? TableCellNSTextView, let c = tv.controller else { return }
-            c.editor?.userChangedCell(c.blockID, row: tv.cell.row, col: tv.cell.col, text: tv.cellText)
-            tv.restyle()
-            tv.invalidateIntrinsicContentSize()
-        }
-
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard let tv = notification.object as? TableCellNSTextView, tv.window?.firstResponder === tv else { return }
-            tv.restyle()
-            tv.window?.invalidateCursorRects(for: tv)
-            tv.controller?.showFormatBar()
-        }
-
-        func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString s: String?) -> Bool {
-            // Dropped or dictated text can bring line breaks; a cell has none.
-            guard let s, s.contains(where: \.isNewline) else { return true }
-            textView.insertText(s.components(separatedBy: .newlines).joined(separator: " "), replacementRange: range)
-            return false
-        }
-
-        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard let tv = textView as? TableCellNSTextView, let c = tv.controller else { return false }
-            let range = tv.selectedRange(), length = (tv.string as NSString).length
-            switch selector {
-            case #selector(NSResponder.insertNewline(_:)): c.move(from: tv.cell, dRow: 1, dCol: 0, leaveAtEdge: true)
-            case #selector(NSResponder.insertTab(_:)): c.move(from: tv.cell, dRow: 0, dCol: 1, wrap: true)
-            case #selector(NSResponder.insertBacktab(_:)): c.move(from: tv.cell, dRow: 0, dCol: -1, wrap: true)
-            case #selector(NSResponder.cancelOperation(_:)): c.endEditing()
-            case #selector(NSResponder.deleteBackward(_:)):
-                // At the start of a checkbox cell's label, Backspace takes the checkbox away, as in a to-do line.
-                guard tv.marker != nil, range.location == 0, range.length == 0 else { return false }
-                let cell = tv.cell
-                c.mutate("Remove Checkbox") { $0.setHasCheckbox(cell.row, cell.col, false) }
-            case #selector(NSResponder.moveUp(_:)):
-                guard tv.caretIsOnEdgeLine(first: true) else { return false }
-                c.move(from: tv.cell, dRow: -1, dCol: 0, leaveAtEdge: true)
-            case #selector(NSResponder.moveDown(_:)):
-                guard tv.caretIsOnEdgeLine(first: false) else { return false }
-                c.move(from: tv.cell, dRow: 1, dCol: 0, leaveAtEdge: true)
-            case #selector(NSResponder.moveLeft(_:)):
-                guard range.location == 0, range.length == 0, tv.cell != CellID(row: -1, col: 0) else { return false }
-                c.move(from: tv.cell, dRow: 0, dCol: -1, wrap: true)
-            case #selector(NSResponder.moveRight(_:)):
-                guard range.length == 0, range.location >= length, let t = c.table,
-                      tv.cell != CellID(row: t.rows.count - 1, col: t.columnCount - 1) else { return false }
-                c.move(from: tv.cell, dRow: 0, dCol: 1, wrap: true)
-            default: return false
-            }
-            return true
-        }
     }
 }

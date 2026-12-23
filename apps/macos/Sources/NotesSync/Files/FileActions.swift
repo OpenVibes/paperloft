@@ -61,6 +61,16 @@ struct PreparedFile {
 
     static let allowedTypes: [UTType] = [.image, .pdf]
 
+    static func isAllowed(_ url: URL) -> Bool {
+        guard url.isFileURL, let t = UTType(filenameExtension: url.pathExtension) else { return false }
+        return allowedTypes.contains { t.conforms(to: $0) }
+    }
+
+    /// The pictures and PDFs among the files on a pasteboard (dragged, or copied in Finder).
+    static func files(on pb: NSPasteboard) -> [URL] {
+        ((pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []).filter(isAllowed)
+    }
+
     enum PrepareError: LocalizedError {
         case unreadable(String), unsupported(String), tooLarge(String)
         var errorDescription: String? {
@@ -102,11 +112,11 @@ struct PreparedFile {
 }
 
 extension AppModel {
-    private func pickFiles(title: String, multiple: Bool) -> [URL] {
+    private func pickFiles(title: String, multiple: Bool, types: [UTType] = PreparedFile.allowedTypes, prompt: String? = nil) -> [URL] {
         let panel = NSOpenPanel()
         panel.title = title
-        panel.prompt = multiple ? "Upload" : "Import"
-        panel.allowedContentTypes = PreparedFile.allowedTypes
+        panel.prompt = prompt ?? (multiple ? "Upload" : "Import")
+        panel.allowedContentTypes = types
         panel.allowsMultipleSelection = multiple
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return [] }
@@ -124,6 +134,37 @@ extension AppModel {
         let urls = pickFiles(title: "Upload images or PDFs", multiple: true)
         guard !urls.isEmpty else { return }
         uploadFiles(urls, pageID: pageID, at: block, api: api)
+    }
+
+    /// "/pdf", Insert menu, toolbar: pick PDFs and put them in the page at `block`, ready to read.
+    func choosePDFs(at block: UUID?) {
+        guard !editor.readOnly, let pageID = editor.pageID, let api = needsServer() else { return }
+        let urls = pickFiles(title: "Import PDFs", multiple: true, types: [.pdf], prompt: "Import")
+        guard !urls.isEmpty else { return }
+        uploadFiles(urls, pageID: pageID, at: block, api: api)
+    }
+
+    /// Files dropped or pasted onto the page.
+    func addDroppedFiles(_ urls: [URL], at block: UUID?) {
+        guard !editor.readOnly, let pageID = editor.pageID, let api = needsServer() else { return }
+        let ok = urls.filter(PreparedFile.isAllowed)
+        guard !ok.isEmpty else { showToast("Only PDFs and pictures can be added to a page."); return }
+        uploadFiles(ok, pageID: pageID, at: block, api: api)
+    }
+
+    /// The text of an uploaded PDF, below its block.
+    func importText(ofFile id: String, name: String, below block: UUID) {
+        guard let pageID = editor.pageID, let api = needsServer() else { return }
+        Task { @MainActor in
+            fileJob = "Reading text from \(name)…"
+            defer { fileJob = nil }
+            do {
+                let data = try await FileCache.shared.data(id: id, api: api)
+                let r = try await api.importText(data, filename: name, mimeType: "application/pdf")
+                guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { showToast("No text found in \(name)."); return }
+                insert(r.text, into: pageID, at: block, undoName: "Import text")
+            } catch { showToast(Self.describe(error, verb: "read \(name)")) }
+        }
     }
 
     func uploadFiles(_ urls: [URL], pageID: String, at block: UUID?, api: APIClient) {

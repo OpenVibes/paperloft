@@ -146,6 +146,14 @@ inside a cell written as `\|`, no line breaks in cells. Rows shorter than the he
 cells; a row longer than the header widens it with empty header cells. Text whose second line is not a
 delimiter row is not a table and stays raw text.
 
+Column widths: when the user has set them (by dragging a column's edge in the header), the line right
+under the table, with no blank line between, is `<!-- widths: 120 - 340 -->`: one entry per column, a
+whole number of points/dp from 40 to 2000, or `-` for automatic. Readers clamp numbers to that range,
+treat missing entries as automatic and drop extra ones; writers leave the line out when every column is
+automatic. The line belongs to the table block: it moves with its columns, is kept by `update_table`
+while the number of columns stays the same, is not indexed for search, and is left out when a table is
+copied for other apps. Older apps show it as a line of text.
+
 Checkbox cells: a body cell (not the header) whose text starts with `[ ]`, `[x]` or `[X]`, followed by
 the end of the cell or a space, is shown as a checkbox the user can tick; the rest of the cell, without
 its leading spaces, is the label beside it (inline Markdown as usual). Ticking rewrites only the marker,
@@ -154,7 +162,9 @@ as `[x]` or `[ ]`. `[x](url)` and `[ ]x` are ordinary text. Older apps show the 
 Inline: `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://…)`, and page links
 `[Title](page://<page-id>)` (clicking opens that page).
 
-- Uploaded PDFs are links: `[📄 report.pdf](nsfile://<file-id>)`; clicking downloads the file and opens it.
+- Uploaded PDFs are links: `[📄 report.pdf](nsfile://<file-id>)`. Alone in its paragraph such a link is shown
+  as the document itself, to read in the page (with the name, the page number and "open in another app");
+  inside other text it is a link that downloads the file and opens it.
 - Highlighter: `==text==` (yellow background).
 - Colors are pandoc bracketed spans: `[text]{.red}` for the text color, `[text]{.bg-yellow}` for the
   background, `[text]{.red .bg-yellow}` for both. Colors: `gray`, `brown`, `orange`, `yellow`,

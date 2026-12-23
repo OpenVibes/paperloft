@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 sealed class RelatedPagesState {
@@ -142,11 +144,13 @@ class EditorViewModel(
                 if (!staleEmission) lastLoadedRev = page.rev
 
                 if (isInitialLoad || externalUpdate) {
+                    // A long page takes a while to parse; while it opens nobody can type yet, so it is done
+                    // off the main thread and the opening animation stays smooth.
+                    val parsed = if (isInitialLoad) withContext(Dispatchers.Default) { MarkdownParser.parse(page.content) }
+                    else MarkdownParser.parse(page.content)
                     val parsedBlocks = reuseBlockIds(
                         previous = if (isInitialLoad) emptyList() else _uiState.value.blocks,
-                        parsed = MarkdownParser.parse(page.content).ifEmpty {
-                            listOf(MarkdownBlock.Paragraph(text = ""))
-                        },
+                        parsed = parsed.ifEmpty { listOf(MarkdownBlock.Paragraph(text = "")) },
                     )
                     lastSerializedFromEditor = page.content
                     lastTitleFromEditor = page.title
@@ -524,7 +528,10 @@ class EditorViewModel(
                 }
             }
             _uiState.update { it.copy(fileJob = null) }
-            if (lines.isNotEmpty()) insertMarkdownAtAnchor(lines.joinToString("\n\n"))
+            if (lines.isNotEmpty()) {
+                insertMarkdownAtAnchor(lines.joinToString("\n\n"))
+                onFocusBlock(null)  // a PDF or picture has no text to type in: no keyboard over it
+            }
         }
     }
 

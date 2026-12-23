@@ -16,6 +16,7 @@ func shape(_ blocks: [Block]) -> [String] {
         case .code(let l): k = "code:\(l)"
         case .divider: k = "hr"
         case .image: k = "img"
+        case .pdf: k = "pdf"
         case .table: k = "table"
         }
         return "\(k)\(b.indent > 0 ? "@\(b.indent)" : "")|\(b.text)"

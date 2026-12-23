@@ -9,7 +9,16 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface PageDao {
 
-    @Query("SELECT * FROM pages WHERE purged = 0")
+    /**
+     * Every page for lists, the tree and breadcrumbs. `content` holds only the beginning (enough for a
+     * preview line): this runs again after every keystroke and sync, and reading all the text of all pages
+     * each time made typing and changing pages slow. Never write one of these rows back; use [getById].
+     */
+    @Query(
+        "SELECT id, parent_id, title, icon, substr(content, 1, 600) AS content, sort_order, is_favorite, " +
+            "created_at, updated_at, deleted_at, purged, rev, seq, base_rev, dirty, local_version, sync_error, cover " +
+            "FROM pages WHERE purged = 0"
+    )
     fun observeAllNonPurged(): Flow<List<PageEntity>>
 
     @Query("SELECT * FROM pages WHERE id = :id AND purged = 0")

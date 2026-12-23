@@ -24,7 +24,9 @@ public enum BlockKind: Hashable, Sendable {
     case divider
     /// `text` holds the raw `![alt](url)` line (display only in v1).
     case image
-    /// `text` holds the raw pipe-table lines (display/edit as raw text in v1).
+    /// `text` holds the raw `[📄 name.pdf](nsfile://<id>)` line, alone in its paragraph (shown as a viewer).
+    case pdf
+    /// `text` holds the raw pipe-table lines, and the column widths line under them when there is one.
     case table
 
     public var isListItem: Bool {
@@ -38,7 +40,7 @@ public enum BlockKind: Hashable, Sendable {
     public var hasInlineMarkdown: Bool {
         switch self {
         case .paragraph, .heading, .bullet, .numbered, .todo, .quote, .callout: return true
-        case .code, .divider, .image, .table: return false
+        case .code, .divider, .image, .pdf, .table: return false
         }
     }
 
@@ -191,10 +193,21 @@ public enum Markdown {
                 continue
             }
 
+            // PDF link alone in its paragraph
+            if FileLink.pdf(inLine: line) != nil, i + 1 >= lines.count || isBlank(lines[i + 1]) {
+                blocks.append(Block(kind: .pdf, text: line.trimmingTrailingWhitespace()))
+                i += 1
+                continue
+            }
+
             // Table (raw)
             if line.hasPrefix("|") {
                 var rows: [String] = []
                 while i < lines.count, lines[i].hasPrefix("|") {
+                    rows.append(lines[i].trimmingTrailingWhitespace())
+                    i += 1
+                }
+                if i < lines.count, MarkdownTable.widths(inLine: lines[i]) != nil {
                     rows.append(lines[i].trimmingTrailingWhitespace())
                     i += 1
                 }
@@ -301,7 +314,7 @@ public enum Markdown {
             return fence + language + "\n" + (b.text.isEmpty ? "" : b.text + "\n") + fence
         case .divider:
             return "---"
-        case .image, .table:
+        case .image, .pdf, .table:
             return b.text.components(separatedBy: "\n").map { $0.trimmingTrailingWhitespace() }.joined(separator: "\n")
         case .bullet, .numbered, .todo:
             return b.text  // handled by the list path

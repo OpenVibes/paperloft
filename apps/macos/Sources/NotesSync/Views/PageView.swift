@@ -8,7 +8,8 @@ struct PageView: View {
 
     var body: some View {
         let cover = Cover(page.page.cover)
-        ScrollViewReader { proxy in
+        // The reader takes the size it is given, so the window never measures the whole page to find its own minimum.
+        GeometryReader { area in
             ScrollView {
                 VStack(spacing: 0) {
                     if hasNotices {
@@ -24,7 +25,7 @@ struct PageView: View {
                         PageHeader(page: page, hasCover: cover != nil)
                             .padding(.top, cover == nil ? 52 : (page.page.icon == nil ? 22 : -42))
                             .padding(.bottom, 14)
-                        BlockEditorView(editor: app.editor)
+                        BlockEditorView(editor: app.editor, width: Self.columnWidth(area.size.width))
                         SubPagesSection(page: page)
                             .padding(.top, 28)
                         Color.clear
@@ -38,8 +39,19 @@ struct PageView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .dropDestination(for: URL.self) { urls, _ in
+                app.addDroppedFiles(urls, at: app.editor.caretBlockID)
+                return true
+            }
         }
         .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    /// The text column: at most `editorMaxWidth`, with 48 points on each side, beside a scroll bar that
+    /// takes room when the system is set to always show it.
+    private static func columnWidth(_ area: CGFloat) -> CGFloat {
+        let bar = NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        return max(200, min(Theme.editorMaxWidth, area - bar - 96))
     }
 
     private var hasNotices: Bool {

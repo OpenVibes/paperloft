@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.FormatColorText
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.CheckBox
@@ -95,7 +96,8 @@ import com.openvibes.notessync.markdown.BlockTargetType
 import com.openvibes.notessync.markdown.CalloutType
 import com.openvibes.notessync.markdown.MarkdownBlock
 import com.openvibes.notessync.markdown.MarkdownTable
-import com.openvibes.notessync.ui.components.TableGrid
+import com.openvibes.notessync.markdown.PdfLink
+import com.openvibes.notessync.ui.components.PdfCard
 import com.openvibes.notessync.markdown.editableText
 import com.openvibes.notessync.ui.components.PagePickerDialog
 import com.openvibes.notessync.ui.components.buildInlineMarkdownAnnotatedString
@@ -119,7 +121,7 @@ fun BlockRow(
     onUpdateCalloutType: (CalloutType) -> Unit,
     onEditImage: (alt: String, url: String) -> Unit,
     onDeleteBlock: () -> Unit,
-    onUpdateTable: (String) -> Unit = {},
+    onShowTable: () -> Unit = {},
 ) {
     when (block) {
         is MarkdownBlock.Divider -> {
@@ -349,19 +351,9 @@ fun BlockRow(
         }
 
         is MarkdownBlock.Table -> {
-            var raw by remember(block.id) { mutableStateOf(false) }
+            // Shown as a grid the editor's list holds the rows itself (EditorScreen); this is the Markdown form.
             val parsed = remember(block.rawMarkdown) { MarkdownTable.parse(block.rawMarkdown) }
-            if (parsed != null && !raw) {
-                TableGrid(
-                    table = parsed,
-                    onOpenPage = onOpenPage,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    editable = true,
-                    onChange = { onUpdateTable(it.serialize()) },
-                    onEditRaw = { raw = true },
-                    onDelete = onDeleteBlock,
-                )
-            } else Surface(
+            Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier
@@ -386,7 +378,7 @@ fun BlockRow(
                         )
                         Spacer(Modifier.weight(1f))
                         if (parsed != null) {
-                            TextButton(onClick = { raw = false }) { Text("Show as table") }
+                            TextButton(onClick = onShowTable) { Text("Show as table") }
                         }
                     }
                     Spacer(Modifier.height(4.dp))
@@ -668,7 +660,9 @@ fun BlockRow(
         }
 
         is MarkdownBlock.Paragraph -> {
-            EditableBlockField(
+            val pdf = remember(block.text) { PdfLink.parse(block.text) }
+            if (pdf != null) PdfCard(pdf, onDelete = onDeleteBlock, modifier = Modifier.padding(vertical = 6.dp))
+            else EditableBlockField(
                 blockId = block.id,
                 text = block.text,
                 placeholder = if (isFocused) "Type '/' for commands" else "",
@@ -896,11 +890,13 @@ fun SlashCommandMenu(
     modifier: Modifier = Modifier,
     onUploadFile: (() -> Unit)? = null,
     onImportText: (() -> Unit)? = null,
+    onImportPdf: (() -> Unit)? = null,
 ) {
-    val fileActions = remember(query, onUploadFile, onImportText) {
+    val fileActions = remember(query, onUploadFile, onImportText, onImportPdf) {
         val q = query.trim().lowercase()
         listOfNotNull(
-            onUploadFile?.let { Triple("Image or PDF", "Upload a photo, screenshot or PDF", it) to listOf("image", "pdf", "upload", "file", "photo", "attach") },
+            onImportPdf?.let { Triple("PDF", "Import a PDF and read it in the page", it) to listOf("pdf", "document", "paper", "import", "file") },
+            onUploadFile?.let { Triple("Picture", "Upload a photo or screenshot", it) to listOf("image", "picture", "upload", "file", "photo", "attach") },
             onImportText?.let { Triple("Import text", "Read the text out of an image or PDF", it) to listOf("import", "text", "ocr", "scan", "pdf", "image") },
         ).filter { (t, keys) -> q.isEmpty() || t.first.lowercase().contains(q) || keys.any { it.startsWith(q) || q.startsWith(it) } }
             .map { it.first }
@@ -969,7 +965,7 @@ fun SlashCommandMenu(
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 3.dp)) {
                             Icon(
-                                if (title == "Import text") Icons.Outlined.DocumentScanner else Icons.Outlined.AttachFile,
+                                when (title) { "Import text" -> Icons.Outlined.DocumentScanner; "PDF" -> Icons.Outlined.PictureAsPdf; else -> Icons.Outlined.AttachFile },
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )

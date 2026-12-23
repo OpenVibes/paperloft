@@ -95,6 +95,8 @@ final class AppModel {
         editor.onAIAction = { [weak self] action in self?.startTransform(action) }
         editor.onPickPage = { [weak self] pick in self?.pagePicker = PagePicker(onPick: pick) }
         editor.onUploadFile = { [weak self] block in self?.chooseFilesToUpload(at: block) }
+        editor.onImportPDF = { [weak self] block in self?.choosePDFs(at: block) }
+        editor.onDropFiles = { [weak self] urls, block in self?.addDroppedFiles(urls, at: block) }
         editor.onImportText = { [weak self] block in self?.chooseFileToImportText(at: block) }
         editor.onOpenFile = { [weak self] id in self?.openFile(id) }
     }

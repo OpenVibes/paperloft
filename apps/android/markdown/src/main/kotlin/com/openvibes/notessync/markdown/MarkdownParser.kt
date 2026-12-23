@@ -149,6 +149,10 @@ object MarkdownParser {
                     tableLines.add(lines[i])
                     i++
                 }
+                if (i < lines.size && MarkdownTable.parseWidths(lines[i]) != null) {
+                    tableLines.add(lines[i])
+                    i++
+                }
                 blocks.add(MarkdownBlock.Table(rawMarkdown = tableLines.joinToString("\n")))
                 previousWasListItem = false
                 blankLineSinceListItem = false

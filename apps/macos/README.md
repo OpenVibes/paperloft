@@ -141,9 +141,13 @@ are in the login Keychain (service `com.openvibes.notessync`). Logging out remov
 
 ## Development aids
 
-- `NOTESSYNC_SNAPSHOT=/tmp/shot.png [NOTESSYNC_SNAPSHOT_SCENE=page|tall|ai|switcher|trash|settings|settings-ai|login]
+- `NOTESSYNC_SNAPSHOT=/tmp/shot.png [NOTESSYNC_SNAPSHOT_SCENE=page|tall|pdf|table|table-width|ai|switcher|trash|settings|settings-ai|login]
   .build/debug/Paperloft` starts on a throw-away database of sample pages, saves a picture of the window and quits
   (no screen-recording permission needed).
+- `NOTESSYNC_PERF=/tmp/copy.sqlite` measures opening, scrolling and typing on the biggest pages of a **copy** of a notes
+  database (make one with `sqlite3 notes.sqlite "VACUUM INTO '/tmp/copy.sqlite'"`). `NOTESSYNC_PERF_PAGES=3`,
+  `NOTESSYNC_PERF_ONLY=<title>`, `NOTESSYNC_PERF_MODE=open|type` (loops for a profiler).
+- `NOTESSYNC_QUIET=1` with any of these: no Dock icon, no focus taken, the window at the edge of the screen.
 - `NOTESSYNC_SELFTEST=1 .build/debug/Paperloft` drives the real editor (typing, Return, Backspace, shortcuts,
   slash menu, bold, undo, paste) in a real window and prints PASS/FAIL. `NOTESSYNC_SELFTEST=live
   NOTESSYNC_LIVE_URL=http://host:8800` does the same against a server: register, edit, autosync, remote edit,

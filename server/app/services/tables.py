@@ -15,18 +15,24 @@ ALIGNS = ("none", "left", "center", "right")
 
 _FENCE_RE = re.compile(r"^(```+|~~~+)")
 
+# `<!-- widths: 120 - 340 -->` right under a table: column widths in points, `-` = automatic (CONTRACT §3).
+WIDTHS_RE = re.compile(r"^<!-- widths:((?: (?:\d{1,5}|-))+) *-->\s*$")
+WIDTH_MIN, WIDTH_MAX = 40, 2000
+
 
 @dataclass
 class Table:
     header: list[str]
     align: list[str] = field(default_factory=list)
     rows: list[list[str]] = field(default_factory=list)
+    widths: list[int | None] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         n = max(1, len(self.header), *(len(r) for r in self.rows))
         self.header = _pad([_clean(c) for c in self.header], n, "")
         self.align = _pad([a if a in ALIGNS else "none" for a in self.align], n, "none")
         self.rows = [_pad([_clean(c) for c in r], n, "") for r in self.rows]
+        self.widths = _pad([None if w is None else min(max(int(w), WIDTH_MIN), WIDTH_MAX) for w in self.widths], n, None)[:n]
 
     @property
     def column_count(self) -> int:
@@ -51,7 +57,16 @@ class Table:
                 return ":" + "-" * (w - 2) + ":"
             return "-" * w
 
-        return "\n".join([line(head), "| " + " | ".join(delim(c) for c in range(n)) + " |", *(line(r) for r in body)])
+        out = [line(head), "| " + " | ".join(delim(c) for c in range(n)) + " |", *(line(r) for r in body)]
+        if any(w is not None for w in self.widths):
+            out.append("<!-- widths: " + " ".join("-" if w is None else str(w) for w in self.widths) + " -->")
+        return "\n".join(out)
+
+
+def parse_widths(line: str) -> list[int | None] | None:
+    """The column widths in a widths line, or None for any other line."""
+    m = WIDTHS_RE.match(line)
+    return [None if p == "-" else int(p) for p in m.group(1).split()] if m else None
 
 
 def _clean(value: object) -> str:
@@ -127,7 +142,11 @@ def parse(text: str) -> Table | None:
     header = split_row(lines[0])
     if not header:
         return None
-    return Table(header=header, align=aligns, rows=[split_row(ln) for ln in lines[2:]])
+    body = lines[2:]
+    widths = parse_widths(body[-1]) if body else None
+    if widths is not None:
+        body = body[:-1]
+    return Table(header=header, align=aligns, rows=[split_row(ln) for ln in body], widths=widths or [])
 
 
 @dataclass
@@ -159,6 +178,8 @@ def find_tables(content: str) -> list[Found]:
         if ln.startswith("|"):
             j = i
             while j < len(lines) and lines[j].startswith("|"):
+                j += 1
+            if j < len(lines) and WIDTHS_RE.match(lines[j]):
                 j += 1
             t = parse("\n".join(lines[i:j]))
             if t is not None:

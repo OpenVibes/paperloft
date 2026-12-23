@@ -47,7 +47,7 @@ public enum BlockOps {
             if case .table = b.kind { return .insertNewline }
             return .insertNewline
 
-        case .divider, .image:
+        case .divider, .image, .pdf:
             blocks.insert(Block(), at: index + 1)
             return .changed(EditorCaret(index: index + 1, offset: 0))
 
@@ -136,7 +136,7 @@ public enum BlockOps {
         }
         switch b.kind {
         case .paragraph: break
-        case .code, .image, .table:
+        case .code, .image, .pdf, .table:
             // Raw blocks: only an empty one goes away, the others keep their text.
             if b.text.isEmpty {
                 blocks.remove(at: index)
@@ -162,7 +162,7 @@ public enum BlockOps {
         case .divider:
             blocks.remove(at: index - 1)
             return EditorCaret(index: index - 1, offset: 0)
-        case .code, .image, .table:
+        case .code, .image, .pdf, .table:
             if b.text.isEmpty {
                 blocks.remove(at: index)
                 return EditorCaret(index: index - 1, offset: (prev.text as NSString).length)
@@ -186,12 +186,12 @@ public enum BlockOps {
         case .divider:
             blocks.remove(at: index + 1)
             return EditorCaret(index: index, offset: end)
-        case .code, .image, .table:
+        case .code, .image, .pdf, .table:
             if next.text.isEmpty { blocks.remove(at: index + 1); return EditorCaret(index: index, offset: end) }
             return nil
         default:
             switch b.kind {
-            case .code, .image, .table, .divider: return nil
+            case .code, .image, .pdf, .table, .divider: return nil
             default: break
             }
             blocks[index].text = b.text + next.text
@@ -380,6 +380,7 @@ public struct SlashItem: Identifiable, Equatable, Sendable {
         case ai(TransformAction)
         case linkToPage
         case uploadFile
+        case importPDF
         case importText
     }
 
@@ -415,7 +416,8 @@ public enum SlashMenu {
             item("divider", "Divider", "Visually divide blocks", "minus", ["hr", "line", "---", "separator"], "Advanced", .turnInto(.divider)),
             item("image", "Image", "Link an image by URL", "photo", ["picture", "img"], "Advanced", .turnInto(.image)),
             item("table", "Table", "Rows and columns", "tablecells", ["grid", "|"], "Advanced", .turnInto(.table)),
-            item("upload", "Image or PDF", "Upload an image or PDF from your Mac", "paperclip", ["upload", "file", "attach", "photo", "picture", "pdf", "document"], "Media", .uploadFile),
+            item("pdf", "PDF", "Import a PDF and read it in the page", "doc.richtext", ["pdf", "document", "paper", "file", "import", "upload", "attach"], "Media", .importPDF),
+            item("upload", "Picture", "Upload a picture from your Mac", "paperclip", ["upload", "file", "attach", "photo", "picture", "image"], "Media", .uploadFile),
             item("importtext", "Import text", "Read the text from an image or PDF (OCR)", "doc.text.viewfinder", ["ocr", "scan", "extract", "import", "pdf", "image", "text"], "Media", .importText),
             item("pagelink", "Link to page", "Insert a link to another page", "link", ["mention", "page", "@"], "Advanced", .linkToPage),
             item("askai", "Ask AI", "Ask a question about your notes", "sparkles", ["ai", "question", "chat", "assistant"], "AI", .askAI),
@@ -448,7 +450,7 @@ extension Block {
     /// The caret can move into this block's text view. A table shown as a grid has no single text
     /// view (each cell edits on its own), so arrow keys step over it.
     public var takesCaret: Bool {
-        if kind == .table { return MarkdownTable.parse(text) == nil }
-        return kind.hasText
+        if kind == .table { return !MarkdownTable.isTable(text) }
+        return kind.hasText && kind != .pdf
     }
 }

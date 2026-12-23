@@ -242,6 +242,11 @@ async def test_mcp_upload_and_import(
                     got = await s.call_tool("get_note_taste", arguments={})
                     assert "Terse bullets." in got.content[0].text
 
+                    # A normal paper is larger than the MCP library's own 4 MB limit.
+                    big = base64.b64encode(_text_pdf("Big") + b"\n%" + b"0" * (6 * 1024 * 1024)).decode()
+                    up_big = await s.call_tool("upload_file", arguments={"filename": "big.pdf", "content_base64": big})
+                    assert not up_big.isError and "[📄 big.pdf](nsfile://" in up_big.content[0].text
+
                     bad = await s.call_tool("import_text", arguments={})
                     assert bad.isError
                     bad64 = await s.call_tool(
