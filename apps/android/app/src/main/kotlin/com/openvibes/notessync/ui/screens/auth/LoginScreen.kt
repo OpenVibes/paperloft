@@ -44,6 +44,7 @@ import com.openvibes.notessync.R
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.ui.text.input.ImeAction
@@ -87,7 +88,8 @@ fun LoginScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFF2A3BD6)),
+                            .background(Color(0xFFFCD344))
+                            .scale(1.45f),
                     )
                     Column {
                         Text("Paperloft", style = MaterialTheme.typography.headlineSmall)
