@@ -17,10 +17,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
+import java.net.ServerSocket
+import java.security.cert.CertificateException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import kotlin.concurrent.thread
 
 class ApiClientTest {
 
@@ -256,5 +263,78 @@ class ApiClientTest {
         } catch (e: ApiException.NetworkError) {
             assertTrue(!e.message.isNullOrBlank())
         }
+    }
+
+    /** Like uvicorn: answers anything that isn't plain HTTP, such as a TLS hello, with a plain 400. */
+    private fun <T> withPlainHttpServer(health: String, block: suspend (port: Int, requests: List<String>) -> T): T {
+        val requests = CopyOnWriteArrayList<String>()
+        ServerSocket(0).use { socket ->
+            thread(isDaemon = true) {
+                while (!socket.isClosed) {
+                    try {
+                        socket.accept().use { peer ->
+                            val buffer = ByteArray(8192)
+                            val text = String(buffer, 0, peer.getInputStream().read(buffer).coerceAtLeast(0), Charsets.ISO_8859_1)
+                            val isHttp = text.startsWith("GET ") || text.startsWith("POST ")
+                            if (isHttp) requests += text
+                            val (status, body) = if (isHttp) "200 OK" to health else "400 Bad Request" to "Invalid HTTP request received."
+                            peer.getOutputStream().write(
+                                "HTTP/1.1 $status\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray()
+                            )
+                        }
+                    } catch (_: IOException) {
+                    }
+                }
+            }
+            return runBlocking { block(socket.localPort, requests) }
+        }
+    }
+
+    private val healthy = """{"status":"ok","version":"0.4.0","db":true,"ollama":true}"""
+
+    @Test
+    fun httpsAddressOfAnHttpServerOffersHttpWithoutSendingThePassword() = withPlainHttpServer(healthy) { port, requests ->
+        val client = ApiClient(FakeSessionAccessor("", null, null))
+        val calls = listOf<suspend (String) -> Any>(
+            { client.login(it, "user", "password1", "Phone") },
+            { client.register(it, "user", "password1", "Phone") },
+            { client.health(it) },
+        )
+        for (call in calls) {
+            try {
+                call("https://127.0.0.1:$port/")
+                fail("should have failed")
+            } catch (e: ApiException.ServerUsesHttp) {
+                assertEquals("http://127.0.0.1:$port", e.httpUrl)
+            }
+        }
+        assertEquals(3, requests.size)
+        assertTrue(requests.all { it.startsWith("GET /api/v1/health ") && "password1" !in it })
+    }
+
+    @Test
+    fun httpIsNotOfferedWhenAnotherKindOfServerAnswers() = withPlainHttpServer("<html></html>") { port, _ ->
+        try {
+            ApiClient(FakeSessionAccessor("", null, null)).login("https://127.0.0.1:$port", "user", "password1", "Phone")
+            fail("should have failed")
+        } catch (e: ApiException.NetworkError) {
+            assertTrue(generateSequence<Throwable>(e) { it.cause }.any { it is SSLException })
+        }
+    }
+
+    @Test
+    fun httpIsNotOfferedForABadCertificate() = runTest {
+        val broken = OkHttpClient.Builder().addInterceptor { chain ->
+            if (chain.request().isHttps) throw SSLHandshakeException("untrusted").apply { initCause(CertificateException()) }
+            chain.proceed(chain.request())
+        }.build()
+        server.enqueue(MockResponse().setBody(healthy))
+        try {
+            ApiClient(FakeSessionAccessor("", null, null), broken)
+                .login("https://127.0.0.1:${server.port}", "user", "password1", "Phone")
+            fail("should have failed")
+        } catch (_: ApiException.NetworkError) {
+        }
+        assertEquals(0, server.requestCount)
     }
 }

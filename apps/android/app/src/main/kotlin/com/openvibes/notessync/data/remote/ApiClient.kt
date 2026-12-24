@@ -2,6 +2,7 @@ package com.openvibes.notessync.data.remote
 
 import com.openvibes.notessync.data.sync.SyncRemoteApi
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -11,6 +12,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -19,7 +21,10 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -39,6 +44,12 @@ sealed class ApiException(message: String, cause: Throwable? = null) : Exception
         val errorCode: String,
         message: String,
     ) : ApiException(message)
+
+    /** The address says https, but a Paperloft server answers there without encryption, at [httpUrl]. */
+    class ServerUsesHttp(val httpUrl: String, cause: Throwable? = null) : ApiException(
+        "This server uses http, not https. Without https, your password is only safe on your own network or a VPN such as Tailscale.",
+        cause,
+    )
 }
 
 class ApiClient(
@@ -57,10 +68,51 @@ class ApiClient(
 
     suspend fun health(serverUrlOverride: String? = null): HealthResponse {
         val base = serverUrlOverride?.trim()?.trimEnd('/') ?: sessionAccessor.getBaseUrl()
+        return noticingPlainHttp(base) { fetchHealth(base) }
+    }
+
+    private suspend fun fetchHealth(base: String, client: OkHttpClient = httpClient): HealthResponse {
         val url = buildUrl(base, "api", "v1", "health")
-        return executeUnauthenticated("GET", url, body = null) { bodyStr ->
+        return executeUnauthenticated("GET", url, body = null, client = client) { bodyStr ->
             json.decodeFromString(bodyStr)
         }
+    }
+
+    /**
+     * Turns the cryptic TLS error of an https address on an http server into [ApiException.ServerUsesHttp].
+     * Only the health check is tried over http, never the request itself: that may hold a password, so
+     * switching is the person's choice.
+     */
+    private suspend fun <T> noticingPlainHttp(serverUrl: String, request: suspend () -> T): T =
+        try {
+            request()
+        } catch (e: ApiException.NetworkError) {
+            val httpUrl = if (e.isNotTls()) plainHttpUrl(serverUrl) else null
+            throw if (httpUrl != null) ApiException.ServerUsesHttp(httpUrl, e) else e
+        }
+
+    /** A TLS failure other than a bad certificate, which means the server does speak https. */
+    private fun Throwable.isNotTls(): Boolean {
+        val chain = generateSequence(this) { it.cause }.toList()
+        return chain.any { it is SSLException } &&
+            chain.none { it is SSLPeerUnverifiedException || it is CertificateException }
+    }
+
+    private suspend fun plainHttpUrl(serverUrl: String): String? {
+        val https = serverUrl.trim().trimEnd('/').toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return null
+        val http = https.newBuilder().scheme("http").port(https.port).build().toString().trimEnd('/')
+        return try {
+            fetchHealth(http, probeClient)
+            http
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private val probeClient: OkHttpClient by lazy {
+        httpClient.newBuilder().callTimeout(5, TimeUnit.SECONDS).followRedirects(false).build()
     }
 
     suspend fun register(
@@ -71,8 +123,10 @@ class ApiClient(
     ): AuthResponse {
         val url = buildUrl(serverUrl, "api", "v1", "auth", "register")
         val payload = json.encodeToString(RegisterRequest(username, password, deviceName))
-        return executeUnauthenticated("POST", url, payload.toRequestBody(mediaTypeJson)) { bodyStr ->
-            json.decodeFromString(bodyStr)
+        return noticingPlainHttp(serverUrl) {
+            executeUnauthenticated("POST", url, payload.toRequestBody(mediaTypeJson)) { bodyStr ->
+                json.decodeFromString(bodyStr)
+            }
         }
     }
 
@@ -84,8 +138,10 @@ class ApiClient(
     ): AuthResponse {
         val url = buildUrl(serverUrl, "api", "v1", "auth", "login")
         val payload = json.encodeToString(LoginRequest(username, password, deviceName))
-        return executeUnauthenticated("POST", url, payload.toRequestBody(mediaTypeJson)) { bodyStr ->
-            json.decodeFromString(bodyStr)
+        return noticingPlainHttp(serverUrl) {
+            executeUnauthenticated("POST", url, payload.toRequestBody(mediaTypeJson)) { bodyStr ->
+                json.decodeFromString(bodyStr)
+            }
         }
     }
 
@@ -293,6 +349,7 @@ class ApiClient(
         method: String,
         url: HttpUrl,
         body: RequestBody?,
+        client: OkHttpClient = httpClient,
         parser: (String) -> T,
     ): T {
         val request = Request.Builder()
@@ -300,7 +357,7 @@ class ApiClient(
             .method(method, body)
             .header("Accept", "application/json")
             .build()
-        val response = awaitCall(request)
+        val response = awaitCall(request, client)
         return handleResponse(response, parser)
     }
 

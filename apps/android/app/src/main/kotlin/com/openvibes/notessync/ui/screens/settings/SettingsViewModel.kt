@@ -26,6 +26,8 @@ data class SettingsUiState(
     val syncStatus: SyncStatus = SyncStatus.Synced(null),
     val healthResult: HealthResponse? = null,
     val healthError: String? = null,
+    /** Offered with [healthError] when the server answers there without https. */
+    val healthHttpUrl: String? = null,
     val isTestingHealth: Boolean = false,
     val tokens: List<ApiTokenDto> = emptyList(),
     val tokensLoading: Boolean = false,
@@ -135,12 +137,17 @@ class SettingsViewModel(
     }
 
     fun onServerUrlDraftChange(value: String) {
-        _uiState.update { it.copy(serverUrlDraft = value, healthResult = null, healthError = null) }
+        _uiState.update { it.copy(serverUrlDraft = value, healthResult = null, healthError = null, healthHttpUrl = null) }
+    }
+
+    fun useHttp() {
+        onServerUrlDraftChange(_uiState.value.healthHttpUrl ?: return)
+        saveAndTestServerUrl()
     }
 
     fun saveAndTestServerUrl() {
         val normalized = SessionStore.normalizeServerUrl(_uiState.value.serverUrlDraft)
-        _uiState.update { it.copy(serverUrlDraft = normalized, isTestingHealth = true, healthError = null) }
+        _uiState.update { it.copy(serverUrlDraft = normalized, isTestingHealth = true, healthError = null, healthHttpUrl = null) }
         viewModelScope.launch {
             container.sessionStore.setServerUrl(normalized)
             try {
@@ -153,6 +160,7 @@ class SettingsViewModel(
                         isTestingHealth = false,
                         healthResult = null,
                         healthError = e.message ?: "Unable to reach server",
+                        healthHttpUrl = (e as? ApiException.ServerUsesHttp)?.httpUrl,
                     )
                 }
             }

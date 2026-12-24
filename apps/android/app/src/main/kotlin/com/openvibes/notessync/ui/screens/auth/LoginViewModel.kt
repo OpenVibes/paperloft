@@ -22,6 +22,8 @@ data class LoginUiState(
     val isRegisterMode: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    /** Offered with [errorMessage] when the server answers there without https. */
+    val httpUrl: String? = null,
 )
 
 class LoginViewModel(
@@ -44,19 +46,25 @@ class LoginViewModel(
     }
 
     fun onServerUrlChange(value: String) {
-        _uiState.update { it.copy(serverUrl = value, errorMessage = null) }
+        _uiState.update { it.copy(serverUrl = value, errorMessage = null, httpUrl = null) }
     }
 
     fun onUsernameChange(value: String) {
-        _uiState.update { it.copy(username = value, errorMessage = null) }
+        _uiState.update { it.copy(username = value, errorMessage = null, httpUrl = null) }
     }
 
     fun onPasswordChange(value: String) {
-        _uiState.update { it.copy(password = value, errorMessage = null) }
+        _uiState.update { it.copy(password = value, errorMessage = null, httpUrl = null) }
     }
 
     fun onModeChange(isRegister: Boolean) {
-        _uiState.update { it.copy(isRegisterMode = isRegister, errorMessage = null) }
+        _uiState.update { it.copy(isRegisterMode = isRegister, errorMessage = null, httpUrl = null) }
+    }
+
+    fun useHttp(onAuthenticated: () -> Unit) {
+        val url = _uiState.value.httpUrl ?: return
+        onServerUrlChange(url)
+        submit(onAuthenticated)
     }
 
     fun submit(onAuthenticated: () -> Unit) {
@@ -78,7 +86,7 @@ class LoginViewModel(
             return
         }
 
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        _uiState.update { it.copy(isLoading = true, errorMessage = null, httpUrl = null) }
         val deviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android"
 
         viewModelScope.launch {
@@ -98,7 +106,13 @@ class LoginViewModel(
                 } else {
                     e.message
                 }
-                _uiState.update { it.copy(isLoading = false, errorMessage = message) }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = message,
+                        httpUrl = (e as? ApiException.ServerUsesHttp)?.httpUrl,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

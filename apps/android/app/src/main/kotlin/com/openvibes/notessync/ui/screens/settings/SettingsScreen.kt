@@ -147,6 +147,9 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
+                        state.healthHttpUrl?.let { url ->
+                            OutlinedButton(onClick = viewModel::useHttp) { Text("Use $url") }
+                        }
                     }
                 }
             }
