@@ -53,6 +53,8 @@ final class AppModel {
     var showInspector = false
     var renamingID: String?
     var iconPickerFor: String?
+    /// The page whose cover picker should open (from the sidebar's menu).
+    var coverPickerFor: String?
     var draggingPageID: String?
     var pagePicker: PagePicker?
     var transformJob: AIJob?

@@ -10,6 +10,9 @@ extension AppModel {
         coordinator?.noteLocalEdit()
     }
 
+    /// "Add cover": a gradient picked from the page id.
+    func addCover(_ id: String) { setCover(id, Cover(source: .preset(CoverPreset.suggested(for: id).name)).raw) }
+
     /// "Upload" in the cover picker: pick one picture, upload it, make it the cover.
     func chooseCoverPicture(for pageID: String) {
         guard let api, isLoggedIn else { showToast("Sign in to a server to upload a cover."); return }
@@ -90,16 +93,16 @@ final class CoverImages {
 }
 
 /// The banner at the top of a page: a preset fill or a picture cropped to the banner, with
-/// Change / Reposition / Remove on hover.
+/// Change / Reposition while the pointer is over the page's header, and the same in its right-click menu.
 struct CoverBanner: View {
     @Environment(AppModel.self) private var app
     let page: LocalPage
     let cover: Cover
+    let hover: HeaderHover
     static let height: CGFloat = 248
 
     @State private var image: NSImage?
     @State private var failed = false
-    @State private var hovering = false
     @State private var showPicker = false
     @State private var repositioning = false
     @State private var draftY: Double = 50
@@ -127,7 +130,18 @@ struct CoverBanner: View {
             .overlay(alignment: .bottom) { controls }
         }
         .frame(height: Self.height)
-        .onHover { hovering = $0 }
+        .background { PointerArea(recheck: showPicker) { hover.set(.cover, $0) } }
+        .contextMenu {
+            if !app.editor.readOnly {
+                Button("Change cover…") { showPicker = true }
+                if canReposition { Button("Reposition") { startRepositioning() } }
+                Divider()
+                Button("Remove cover") { app.setCover(page.id, nil) }
+            }
+        }
+        .onAppear { openRequestedPicker() }
+        .onChange(of: app.coverPickerFor) { openRequestedPicker() }
+        .onChange(of: page.id) { showPicker = false; repositioning = false }
         .task(id: cover.source) { await loadPicture() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Page cover")
@@ -182,9 +196,25 @@ struct CoverBanner: View {
             .onEnded { _ in dragStartY = nil }
     }
 
+    private var canReposition: Bool { cover.isPicture && image != nil }
+
+    private func startRepositioning() {
+        draftY = cover.y
+        repositioning = true
+    }
+
+    /// "Change cover…" in the sidebar's menu asks for the picker of this page.
+    private func openRequestedPicker() {
+        guard app.coverPickerFor == page.id else { return }
+        app.coverPickerFor = nil
+        // The page may have only just opened; a popover needs the banner to be in the window.
+        DispatchQueue.main.async { showPicker = true }
+    }
+
     @ViewBuilder
     private var controls: some View {
         if !app.editor.readOnly {
+            let shown = hover.visible || repositioning || showPicker
             HStack(spacing: 6) {
                 Spacer()
                 if repositioning {
@@ -200,19 +230,17 @@ struct CoverBanner: View {
                         .popover(isPresented: $showPicker, arrowEdge: .bottom) {
                             CoverPicker(page: page) { showPicker = false }
                         }
-                    if cover.isPicture, image != nil {
-                        CoverButton(title: "Reposition") {
-                            draftY = cover.y
-                            repositioning = true
-                        }
+                    if canReposition {
+                        CoverButton(title: "Reposition") { startRepositioning() }
                     }
                 }
             }
             .frame(maxWidth: Theme.editorMaxWidth)
             .padding(.horizontal, 48)
             .padding(.bottom, 12)
-            .opacity(hovering || repositioning || showPicker ? 1 : 0)
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .animation(.easeOut(duration: 0.12), value: shown)
         }
     }
 

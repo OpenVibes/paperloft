@@ -189,6 +189,12 @@ private struct PageRow: View {
         Button("New sub-page") { app.newPage(parent: page.id) }
         Button("Rename") { app.renamingID = page.id }
         Button("Change icon…") { app.iconPickerFor = page.id }
+        if page.page.cover == nil {
+            Button("Add cover") { app.addCover(page.id) }
+        } else {
+            Button("Change cover…") { app.open(page.id); app.coverPickerFor = page.id }
+            Button("Remove cover") { app.setCover(page.id, nil) }
+        }
         Button(page.page.isFavorite ? "Remove from Favorites" : "Add to Favorites") { app.toggleFavorite(page.id) }
         Button("Duplicate") { app.duplicate(page.id) }
         if page.page.isConflictCopy, let original = originalOfConflict {

@@ -195,6 +195,21 @@ fun CoverBanner(cover: Cover, modifier: Modifier = Modifier, height: Dp = 180.dp
     )
 }
 
+/** The "Change cover" button on the banner: readable on any cover, light or dark. */
+@Composable
+fun ChangeCoverChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Text("Change cover", style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+    }
+}
+
 /** "Change cover": colours and gradients, a picture from the phone, a link, the picture's position. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable

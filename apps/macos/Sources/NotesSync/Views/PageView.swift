@@ -5,6 +5,7 @@ import NotesSyncCore
 struct PageView: View {
     @Environment(AppModel.self) private var app
     let page: LocalPage
+    @State private var hover = HeaderHover()
 
     var body: some View {
         let cover = Cover(page.page.cover)
@@ -19,10 +20,10 @@ struct PageView: View {
                             .padding(.bottom, cover == nil ? 0 : 14)
                     }
                     if let cover {
-                        CoverBanner(page: page, cover: cover)
+                        CoverBanner(page: page, cover: cover, hover: hover)
                     }
                     VStack(alignment: .leading, spacing: 0) {
-                        PageHeader(page: page, hasCover: cover != nil)
+                        PageHeader(page: page, hasCover: cover != nil, hover: hover)
                             .padding(.top, cover == nil ? 52 : (page.page.icon == nil ? 22 : -42))
                             .padding(.bottom, 14)
                         BlockEditorView(editor: app.editor, width: Self.columnWidth(area.size.width))
@@ -105,7 +106,7 @@ private struct PageHeader: View {
     @Environment(AppModel.self) private var app
     let page: LocalPage
     let hasCover: Bool
-    @State private var hovering = false
+    let hover: HeaderHover
     @State private var showPicker = false
     @State private var showIconPickerFromRow = false
 
@@ -133,12 +134,13 @@ private struct PageHeader: View {
                     }
                     if !hasCover {
                         HeaderAction(title: "Add cover", systemImage: "photo") {
-                            app.setCover(page.id, Cover(source: .preset(CoverPreset.suggested(for: page.id).name)).raw)
+                            app.addCover(page.id)
                         }
                     }
                 }
                 .frame(height: 30)
-                .opacity(hovering || showIconPickerFromRow ? 1 : 0)
+                .opacity(hover.visible || showIconPickerFromRow ? 1 : 0)
+                .allowsHitTesting(hover.visible || showIconPickerFromRow)
             }
             BlockTextView(editor: app.editor, blockID: nil, kind: .heading(1), text: app.editor.title,
                           placeholder: "Untitled", alwaysShowPlaceholder: true, editable: !app.editor.readOnly,
@@ -146,7 +148,7 @@ private struct PageHeader: View {
                           layoutVersion: app.editor.layoutVersion)
                 .accessibilityLabel("Page title")
         }
-        .onHover { hovering = $0 }
+        .background { PointerArea(recheck: showPicker || showIconPickerFromRow) { hover.set(.title, $0) } }
     }
 }
 

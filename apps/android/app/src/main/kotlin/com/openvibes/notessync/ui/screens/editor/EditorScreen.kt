@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.MoreVert
@@ -84,6 +85,7 @@ import com.openvibes.notessync.markdown.MarkdownBlock
 import com.openvibes.notessync.markdown.MarkdownTable
 import com.openvibes.notessync.ui.components.ConflictBadge
 import com.openvibes.notessync.ui.components.EmojiPickerSheet
+import com.openvibes.notessync.ui.components.ChangeCoverChip
 import com.openvibes.notessync.ui.components.Cover
 import com.openvibes.notessync.ui.components.CoverBanner
 import com.openvibes.notessync.ui.components.CoverPickerSheet
@@ -263,6 +265,25 @@ fun EditorScreen(
                                         viewModel.createSubPage(onOpenPage)
                                     },
                                 )
+                                if (page.cover == null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Add cover") },
+                                        leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            viewModel.setCover(Cover(Cover.Source.Preset(CoverPreset.suggested(page.id).name)).raw)
+                                        },
+                                    )
+                                } else {
+                                    DropdownMenuItem(
+                                        text = { Text("Change cover") },
+                                        leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showCoverPicker = true
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Import PDF") },
                                     leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null) },
@@ -461,9 +482,7 @@ fun EditorScreen(
                 ) {
                     if (cover != null) {
                         // Edge to edge: undo the list's 20 dp side and 14 dp top padding.
-                        CoverBanner(
-                            cover = cover,
-                            onClick = { showCoverPicker = true },
+                        Box(
                             modifier = Modifier.layout { measurable, constraints ->
                                 val side = 20.dp.roundToPx()
                                 val top = 14.dp.roundToPx()
@@ -471,7 +490,13 @@ fun EditorScreen(
                                 val p = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
                                 layout(constraints.maxWidth, (p.height - top).coerceAtLeast(0)) { p.place(-side, -top) }
                             },
-                        )
+                        ) {
+                            CoverBanner(cover = cover, onClick = { showCoverPicker = true })
+                            ChangeCoverChip(
+                                onClick = { showCoverPicker = true },
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
                         Spacer(Modifier.height(4.dp))
                     }
                     Row(

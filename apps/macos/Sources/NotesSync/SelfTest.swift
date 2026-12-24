@@ -193,6 +193,7 @@ enum SelfTest {
             let lp = model.store.page(id: pageID)!
             check("page is dirty with a bumped local_version", lp.dirty && lp.localVersion > 5, "v\(lp.localVersion)")
 
+            await runCover(model, check: { check($0, $1, $2()) }, settle: settle)
             print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
             fflush(stdout)
             exit(failures == 0 ? 0 : 1)
@@ -439,6 +440,65 @@ enum SelfTest {
         await settle(500)
         check("a far block can take the caret", (window.firstResponder as? BlockNSTextView)?.blockID == model.editor.blocks[far].id, "")
         model.moveToTrash(id)
+        await settle(300)
+    }
+
+    /// The cover's buttons: they stay while the pointer is on the header, also after scrolling under a still
+    /// pointer and after the picker closes, and go a moment after it leaves.
+    @MainActor
+    private static func runCover(_ model: AppModel, check: (String, Bool, @autoclosure () -> String) -> Void, settle: @MainActor (Int) async -> Void) async {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }), let content = window.contentView else { return }
+        defer { PointerArea.testPointer = nil }
+        let page = model.newPage(title: "With a cover")
+        model.store.setContent(id: page, String(repeating: "Enough text to scroll.\n\n", count: 120))
+        model.editor.load(pageID: page)
+        model.setCover(page, "preset:dusk")
+        PointerArea.testPointer = NSPoint(x: -5000, y: -5000)
+        await settle(700)
+        func areas() -> [PointerAreaView] {
+            var stack: [NSView] = [content], out: [PointerAreaView] = []
+            while let v = stack.popLast() { if let a = v as? PointerAreaView { out.append(a) }; stack += v.subviews }
+            return out
+        }
+        guard let banner = areas().first(where: { abs($0.frame.height - CoverBanner.height) < 1 }), let scroll = banner.enclosingScrollView else {
+            check("the cover follows the pointer", false, "\(areas().map(\.frame))"); return
+        }
+        check("the pointer starts away from the cover", !banner.isInside, "")
+        func scrollTo(_ y: CGFloat) async {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView)
+            await settle(250)
+        }
+        // A point on the banner; the pointer never moves again below, only the page does.
+        PointerArea.testPointer = window.convertPoint(toScreen: banner.convert(NSPoint(x: banner.bounds.midX, y: banner.bounds.midY), to: nil))
+        banner.check()
+        check("the cover knows the pointer is on it", banner.isInside, "")
+        await scrollTo(900)
+        check("scrolled away under a still pointer", !banner.isInside && scroll.contentView.bounds.minY > 400, "at \(scroll.contentView.bounds) of \(scroll.documentView?.frame.height ?? 0), banner \(banner.visibleRect) in window \(banner.window != nil), areas \(areas().map { ($0 === banner, $0.isInside) })")
+        await scrollTo(0)
+        check("scrolled back under a still pointer", banner.isInside, "")
+        model.coverPickerFor = page
+        await settle(700)
+        let popover = NSApp.windows.first { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+        check("Change cover in the sidebar's menu opens the picker", model.coverPickerFor == nil && popover != nil, "\(NSApp.windows.map { String(describing: type(of: $0)) })")
+        popover?.close()
+        await settle(500)
+        check("still on the cover after the picker closes", banner.isInside, "")
+
+        let hover = HeaderHover()
+        hover.grace = .milliseconds(300)
+        hover.set(.cover, true)
+        hover.set(.title, true)
+        hover.set(.cover, false)
+        await settle(500)
+        check("the buttons stay between the cover and the title", hover.visible, "")
+        hover.set(.title, false)
+        check("the buttons stay a moment after the pointer leaves", hover.visible, "")
+        await settle(700)
+        check("then they go", !hover.visible, "")
+        hover.set(.cover, true); hover.set(.cover, false); hover.set(.cover, true)
+        await settle(600)
+        check("coming back in time keeps them", hover.visible, "")
+        model.moveToTrash(page)
         await settle(300)
     }
 

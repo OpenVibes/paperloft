@@ -3,8 +3,8 @@
 # run only, then cached in AppIcon.icns; delete it after changing brand/make-brand.py) needs Pillow: pip3 install pillow
 set -e
 cd "$(dirname "$0")"
-VERSION=0.4.0
-BUILD=7
+VERSION=0.4.2
+BUILD=8
 APP="dist/Paperloft.app"
 DMG="dist/Paperloft-$VERSION.dmg"
 

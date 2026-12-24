@@ -8,7 +8,7 @@ import NotesSyncCore
 ///
 /// `NOTESSYNC_SNAPSHOT_SCENE` picks what to show: `page` (default), `ai`, `switcher`, `trash`,
 /// `table`, `table-select` (cells selected), `table-check` (a checkbox ticked, a checkbox column made), `login`, `slash`, `mobile` (narrow window), `cover`
-/// (a gradient cover), `cover-<preset>`, `cover-photo` (a picture cover), `table-width` (a column dragged
+/// (a gradient cover), `cover-<preset>`, `cover-photo` (a picture cover), `cover-hover` (the pointer on it), `table-width` (a column dragged
 /// wider), `pdf` (a made-up PDF in the page).
 enum Snapshot {
     static var path: String? { ProcessInfo.processInfo.environment["NOTESSYNC_SNAPSHOT"] }
@@ -88,7 +88,7 @@ enum Snapshot {
                 model.open(target.id)
             }
             if scene.hasPrefix("cover"), let target {
-                if scene == "cover-photo" {
+                if scene == "cover-photo" || scene == "cover-hover" {
                     let id = "0f0f0f0f-1111-4222-8333-444455556666"
                     await FileCache.shared.store(demoPhoto(), id: id)
                     model.setCover(target.id, "nsfile://\(id)#y=35")
@@ -155,6 +155,11 @@ enum Snapshot {
             }
             if scene == "table-select", let c = window.contentView.flatMap(findGrid)?.controller {
                 c.select(from: CellID(row: 0, col: 0), to: CellID(row: 1, col: 2))
+                try? await Task.sleep(for: .milliseconds(600))
+            }
+            if scene == "cover-hover" {
+                PointerArea.testPointer = window.convertPoint(toScreen: NSPoint(x: window.frame.width * 0.6, y: window.frame.height - 180))
+                NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
                 try? await Task.sleep(for: .milliseconds(600))
             }
             capture(window)
