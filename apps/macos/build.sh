@@ -3,9 +3,9 @@
 # run only, then cached in AppIcon.icns; delete it after changing brand/make-brand.py) needs Pillow: pip3 install pillow
 set -e
 cd "$(dirname "$0")"
-VERSION=0.4.2
-BUILD=8
-APP="dist/Paperloft.app"
+VERSION=0.8.0
+BUILD=14
+APP="dist/app.noindex/Paperloft.app"   # Spotlight skips *.noindex, so only the installed app shows up
 DMG="dist/Paperloft-$VERSION.dmg"
 
 swift build -c release
@@ -20,6 +20,7 @@ rm -rf "$APP" "$DMG"   # older builds in dist/ stay
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/NotesSync "$APP/Contents/MacOS/Paperloft"
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R ../../brand/covers "$APP/Contents/Resources/Covers"   # drawn by brand/make-covers.py
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

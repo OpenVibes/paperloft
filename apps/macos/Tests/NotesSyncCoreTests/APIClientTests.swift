@@ -67,6 +67,25 @@ final class APIClientTests: XCTestCase {
         """
     }
 
+    /// The replies are copied from the server's own schemas.
+    func testPageHistory() async throws {
+        StubURLProtocol.install { req, _ in
+            if req.url?.path == "/api/v1/pages/p1/revisions" {
+                return .init(status: 200, body: #"{"revisions":[{"rev":7,"title":"Plan","icon":null,"source":"mcp","created_at":"2026-12-26T01:02:03.456Z","chars":6}]}"#, error: nil)
+            }
+            XCTAssertEqual(req.url?.path, "/api/v1/pages/p1/revisions/7")
+            return .init(status: 200, body: #"{"revision":{"rev":7,"title":"Plan","icon":null,"source":"mcp","created_at":"2026-12-26T01:02:03.456Z","chars":6,"content":"first\n"}}"#, error: nil)
+        }
+        let client = makeClient(InMemoryTokenStore(AuthTokens(access: "a", refresh: "r")))
+        let list = try await client.revisions(pageId: "p1")
+        XCTAssertEqual(list.map(\.rev), [7])
+        XCTAssertEqual(list[0].source, "mcp")
+        XCTAssertEqual(list[0].createdAt.iso, "2026-12-26T01:02:03.456Z")
+        XCTAssertNil(list[0].content)
+        let one = try await client.revision(pageId: "p1", rev: 7)
+        XCTAssertEqual(one.content, "first\n")
+    }
+
     func testLoginStoresTokensAndSendsSnakeCase() async throws {
         StubURLProtocol.install { req, body in
             XCTAssertEqual(req.url?.path, "/api/v1/auth/login")

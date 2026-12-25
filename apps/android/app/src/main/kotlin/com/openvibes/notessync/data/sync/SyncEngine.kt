@@ -5,6 +5,8 @@ import com.openvibes.notessync.data.remote.ApiException
 import com.openvibes.notessync.data.remote.PageDto
 import com.openvibes.notessync.data.remote.SyncChangeResultDto
 import com.openvibes.notessync.data.remote.SyncPushRequest
+import com.openvibes.notessync.data.remote.SyncWorkspaceResultDto
+import com.openvibes.notessync.data.remote.WorkspaceDto
 import com.openvibes.notessync.util.TimeUtil
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,6 +82,25 @@ class SyncEngine(
     }
 
     private suspend fun pushDirtyPages(deviceId: String) {
+        val dirtyWorkspaces = pageStore.getDirtyWorkspaces()
+        if (dirtyWorkspaces.isNotEmpty()) {
+            val wsBatch = dirtyWorkspaces.take(PUSH_BATCH_LIMIT)
+            val wsSnapshots = wsBatch.associate { it.id to it.localVersion }
+            val wsResp = remoteApi.push(
+                SyncPushRequest(
+                    deviceId = deviceId,
+                    changes = emptyList(),
+                    workspaces = wsBatch.map { it.toSyncWorkspaceChangeDto() },
+                )
+            )
+            pageStore.runInTransaction {
+                for (result in wsResp.workspaceResults) {
+                    val snapVer = wsSnapshots[result.id] ?: continue
+                    applyWorkspacePushResult(result, snapVer)
+                }
+            }
+        }
+
         var iterations = 0
         var lastBatchIds = emptySet<String>()
 
@@ -129,6 +150,9 @@ class SyncEngine(
             iterations++
             val response = remoteApi.pull(since = cursor, limit = PULL_BATCH_LIMIT)
             pageStore.runInTransaction {
+                for (remoteWs in response.workspaces) {
+                    applyPullWorkspace(remoteWs)
+                }
                 for (remotePage in response.pages) {
                     applyPullPage(remotePage)
                 }
@@ -217,6 +241,62 @@ class SyncEngine(
                     }
                 }
             }
+        }
+    }
+
+    private suspend fun applyWorkspacePushResult(
+        result: SyncWorkspaceResultDto,
+        snapshotVersion: Int,
+    ) {
+        val current = pageStore.getWorkspaceById(result.id)
+        when (result.status) {
+            "applied", "merged" -> {
+                val sw = result.workspace ?: return
+                if (sw.purged) {
+                    if (current == null || current.localVersion == snapshotVersion) {
+                        pageStore.deleteWorkspaceById(result.id)
+                        pageStore.clearWorkspaceFromPages(result.id)
+                    } else {
+                        pageStore.upsertWorkspace(
+                            current.copy(baseRev = sw.rev, rev = sw.rev, seq = sw.seq, dirty = true, syncError = null)
+                        )
+                    }
+                } else if (current != null && current.localVersion != snapshotVersion) {
+                    pageStore.upsertWorkspace(
+                        current.copy(baseRev = sw.rev, rev = sw.rev, seq = sw.seq, dirty = true, syncError = null)
+                    )
+                } else {
+                    pageStore.upsertWorkspace(
+                        sw.toEntity(
+                            baseRev = sw.rev,
+                            dirty = false,
+                            localVersion = current?.localVersion ?: 0,
+                            syncError = null,
+                        )
+                    )
+                }
+            }
+            "rejected" -> {
+                if (current != null && current.localVersion == snapshotVersion) {
+                    pageStore.upsertWorkspace(current.copy(dirty = false, syncError = result.error ?: "rejected"))
+                }
+            }
+        }
+    }
+
+    private suspend fun applyPullWorkspace(remoteWs: WorkspaceDto) {
+        val local = pageStore.getWorkspaceById(remoteWs.id)
+        if (remoteWs.purged) {
+            if (local == null || !local.dirty) {
+                pageStore.deleteWorkspaceById(remoteWs.id)
+                pageStore.clearWorkspaceFromPages(remoteWs.id)
+            }
+            return
+        }
+        if (local == null) {
+            pageStore.upsertWorkspace(remoteWs.toEntity(baseRev = remoteWs.rev, dirty = false, localVersion = 0, syncError = null))
+        } else if (!local.dirty) {
+            pageStore.upsertWorkspace(remoteWs.toEntity(baseRev = remoteWs.rev, dirty = false, localVersion = local.localVersion, syncError = null))
         }
     }
 

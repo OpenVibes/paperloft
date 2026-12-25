@@ -57,6 +57,9 @@ struct RootView: View {
         .sheet(item: $app.transformJob) { job in
             AITransformSheet(job: job)
         }
+        .sheet(isPresented: Binding(get: { app.historyPageID != nil }, set: { if !$0 { app.historyPageID = nil } })) {
+            if let id = app.historyPageID { HistoryView(pageID: id) }
+        }
         .frame(minWidth: 880, minHeight: 560)
         .tint(Theme.accent)
         .task { app.bootstrap() }
@@ -136,6 +139,49 @@ private struct Breadcrumb: View {
             if app.destination == .trash {
                 Label("Trash", systemImage: "trash").font(.system(size: 13, weight: .medium))
             } else if let page = app.currentPage {
+                let effWS = app.tree.effectiveWorkspaceId(of: page.id).flatMap { app.tree.workspace($0) }
+                if !app.tree.workspaces.isEmpty {
+                    Menu {
+                        Button {
+                            app.movePage(page.id, toParent: nil, workspace: nil)
+                        } label: {
+                            Label("Personal", systemImage: effWS == nil ? "checkmark" : "person")
+                        }
+                        if !app.tree.workspaces.isEmpty { Divider() }
+                        ForEach(app.tree.workspaces) { ws in
+                            Button {
+                                app.movePage(page.id, toParent: nil, workspace: ws.id)
+                            } label: {
+                                let label = "\(ws.workspace.icon.map { "\($0) " } ?? "")\(ws.workspace.displayName)"
+                                Label(label, systemImage: effWS?.id == ws.id ? "checkmark" : "folder")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if let effWS {
+                                if let icon = effWS.workspace.icon {
+                                    Text(icon).font(.system(size: 11.5))
+                                } else {
+                                    Image(systemName: "folder.fill").font(.system(size: 10)).foregroundStyle(.secondary)
+                                }
+                                Text(effWS.workspace.displayName).lineLimit(1)
+                            } else {
+                                Text("Personal").lineLimit(1)
+                            }
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .tint(.secondary)
+                    .fixedSize()
+                    .help("Move page to another workspace")
+                    Text("/").foregroundStyle(.quaternary)
+                }
                 ForEach(app.tree.ancestors(of: page.id)) { a in
                     Button { app.open(a.id) } label: {
                         Text("\(a.page.icon ?? "") \(a.page.displayTitle)".trimmingCharacters(in: .whitespaces))

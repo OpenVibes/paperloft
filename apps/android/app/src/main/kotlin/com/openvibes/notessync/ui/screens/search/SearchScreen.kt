@@ -1,251 +1,145 @@
 package com.openvibes.notessync.ui.screens.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openvibes.notessync.ui.components.BarButton
 import com.openvibes.notessync.ui.components.ConflictBadge
 import com.openvibes.notessync.ui.components.HighlightedSnippetText
+import com.openvibes.notessync.ui.components.PageTile
+import com.openvibes.notessync.ui.components.QuietNote
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
-    showDrawerButton: Boolean,
-    onOpenDrawer: () -> Unit,
     onNavigateBack: () -> Unit,
     onOpenPage: (String) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (state.query.isEmpty()) focus.requestFocus() }
+
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
-            TopAppBar(
-                title = { Text("Search") },
-                navigationIcon = {
-                    if (showDrawerButton) {
-                        IconButton(onClick = onOpenDrawer) {
-                            Icon(Icons.Outlined.Menu, contentDescription = "Menu")
-                        }
-                    } else {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(start = 6.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
+                BarButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onNavigateBack)
+                BasicTextField(
                     value = state.query,
                     onValueChange = viewModel::onQueryChange,
-                    placeholder = { Text("Search notes by title or content…") },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (state.query.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.onQueryChange("") }) {
-                                Icon(Icons.Outlined.Clear, contentDescription = "Clear")
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.weight(1f).padding(start = 4.dp).focusRequester(focus),
+                    decorationBox = { inner ->
+                        Row(
+                            Modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer).height(46.dp).padding(start = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.weight(1f)) {
+                                if (state.query.isEmpty()) {
+                                    Text("Search your notes", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                inner()
+                            }
+                            if (state.query.isNotEmpty()) {
+                                BarButton(Icons.Outlined.Clear, "Clear", { viewModel.onQueryChange("") }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilterChip(
-                        selected = state.includeTrash,
-                        onClick = { viewModel.onIncludeTrashChange(!state.includeTrash) },
-                        label = { Text("Include Trash") },
-                    )
-
-                    if (state.mode != SearchOriginMode.IDLE) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            Text(
-                                text = when (state.mode) {
-                                    SearchOriginMode.HYBRID -> "Hybrid search"
-                                    SearchOriginMode.KEYWORD -> "Keyword search"
-                                    SearchOriginMode.SEMANTIC -> "Semantic search"
-                                    SearchOriginMode.OFFLINE_FTS -> "Offline FTS4"
-                                    SearchOriginMode.IDLE -> ""
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
-
-                if (state.fallbackReason != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.CloudOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = state.fallbackReason.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
             }
-
-            if (state.isSearching) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            // The line keeps its height, so results don't jump when a search ends.
+            Box(Modifier.fillMaxWidth().height(2.dp)) {
+                if (state.isSearching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), trackColor = Color.Transparent)
             }
-
-            if (state.query.isBlank()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "Type to search across your pages.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else if (!state.isSearching && state.results.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "No matching pages found.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+            when {
+                state.query.isBlank() -> QuietNote("Search by words or meaning", "\"that place with the good tarts\" works too.",
+                    Modifier.fillMaxWidth().padding(top = 60.dp), Icons.Outlined.Search)
+                !state.isSearching && state.results.isEmpty() -> QuietNote("Nothing found", "Try other words" + if (state.includeTrash) "." else ", or look in Trash too.",
+                    Modifier.fillMaxWidth().padding(top = 60.dp), Icons.Outlined.Search)
+                else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 24.dp)) {
                     items(state.results, key = { it.pageId }) { hit ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenPage(hit.pageId) },
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onOpenPage(hit.pageId) }.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    if (!hit.icon.isNullOrBlank()) {
-                                        Text(hit.icon)
-                                    } else {
-                                        Icon(
-                                            Icons.Outlined.Description,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Text(
-                                        text = hit.title.ifBlank { "Untitled" },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (hit.isConflict) {
-                                        ConflictBadge()
-                                    }
+                            PageTile(hit.icon)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(hit.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                    if (hit.isConflict) ConflictBadge()
                                 }
                                 if (hit.headingPath.isNotEmpty()) {
-                                    Text(
-                                        text = hit.headingPath.joinToString(" › "),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    Text(hit.headingPath.joinToString(" › "), style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                if (hit.snippet.isNotBlank()) {
-                                    Spacer(Modifier.height(2.dp))
-                                    HighlightedSnippetText(snippet = hit.snippet)
-                                }
+                                if (hit.snippet.isNotBlank()) HighlightedSnippetText(snippet = hit.snippet, maxLines = 3)
                             }
                         }
+                    }
+                }
+            }
+            if (state.query.isNotBlank()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        state.fallbackReason ?: if (state.mode == SearchOriginMode.OFFLINE_FTS) "Searched on this phone" else "",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { viewModel.onIncludeTrashChange(!state.includeTrash) }) {
+                        Text(if (state.includeTrash) "Leave out Trash" else "Look in Trash too")
                     }
                 }
             }

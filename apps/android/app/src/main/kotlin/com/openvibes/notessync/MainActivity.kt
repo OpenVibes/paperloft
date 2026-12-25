@@ -1,6 +1,21 @@
 package com.openvibes.notessync
 
 import android.os.Bundle
+import com.openvibes.notessync.ui.components.NoteActions
+import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.EaseOutCubic
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -29,6 +44,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.openvibes.notessync.data.local.PageEntity
+import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.repository.PageTreeHelper
 import com.openvibes.notessync.ui.components.SidebarDrawerContent
 import com.openvibes.notessync.ui.screens.ai.AskAiScreen
@@ -120,6 +136,8 @@ private fun WorkspaceShell(
 
     val allNonPurged by container.pageRepository.observeAllNonPurged()
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val workspaces by container.pageRepository.observeActiveWorkspaces()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     val activePages = remember(allNonPurged) { PageTreeHelper.activePages(allNonPurged) }
     val trashedPages = remember(allNonPurged) { PageTreeHelper.trashedPages(allNonPurged) }
     val syncStatus by container.syncEngine.status.collectAsStateWithLifecycle()
@@ -149,70 +167,89 @@ private fun WorkspaceShell(
         }
     }
 
-    fun createAndOpenPage(parentId: String?) {
+    fun createAndOpenPage(parentId: String?, workspaceId: String? = null) {
         closeDrawerIfNeeded()
         scope.launch {
-            val created = container.pageRepository.createPage(parentId = parentId)
+            val created = container.pageRepository.createPage(parentId = parentId, workspaceId = workspaceId)
             innerNav.navigate("editor/${created.id}") {
                 launchSingleTop = true
             }
         }
     }
 
+    val snackbar = remember { SnackbarHostState() }
+
+    /** Says what happened and offers to take it back. */
+    fun offerUndo(message: String, undo: suspend () -> Unit) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val answer = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
+            if (answer == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+
+    val repo = container.pageRepository
+    val latestPages by rememberUpdatedState(allNonPurged)
+    val openPageId by rememberUpdatedState(if (currentRoute.startsWith("editor")) selectedPageId else null)
+    val actions = remember(container) {
+        NoteActions(
+            open = ::openPage,
+            create = ::createAndOpenPage,
+            rename = { id, title -> scope.launch { repo.renamePage(id, title) } },
+            setIcon = { id, icon -> scope.launch { repo.setIcon(id, icon) } },
+            toggleFavorite = { id -> scope.launch { repo.toggleFavorite(id) } },
+            move = { id, parentId, workspaceId, changeWorkspace ->
+                scope.launch {
+                    val before = repo.getPage(id) ?: return@launch
+                    if (!repo.movePage(id, parentId, workspaceId, changeWorkspace)) return@launch
+                    offerUndo("Page moved") { repo.putBack(before) }
+                }
+            },
+            trash = { id ->
+                scope.launch {
+                    val hidden = PageTreeHelper.collectSubtreeIds(latestPages, id)
+                    repo.moveToTrash(id)
+                    if (openPageId in hidden) innerNav.popBackStack("home", inclusive = false)
+                    closeDrawerIfNeeded()
+                    offerUndo("Moved to Trash") { repo.restoreFromTrash(id) }
+                }
+            },
+            createWorkspace = { name, icon -> scope.launch { repo.createWorkspace(name, icon) } },
+            renameWorkspace = { id, name -> scope.launch { repo.renameWorkspace(id, name) } },
+            setWorkspaceIcon = { id, icon -> scope.launch { repo.setWorkspaceIcon(id, icon) } },
+            deleteWorkspace = { id ->
+                scope.launch {
+                    val deleted = repo.deleteWorkspace(id) ?: return@launch
+                    closeDrawerIfNeeded()
+                    offerUndo("${deleted.workspace.name} deleted, its pages are in Personal") { repo.bringBackWorkspace(deleted) }
+                }
+            },
+        )
+    }
+
+    fun go(route: String) {
+        closeDrawerIfNeeded()
+        innerNav.navigate(route) {
+            if (route == "home") popUpTo("home") { inclusive = false }
+            launchSingleTop = true
+        }
+    }
+
     val drawerContent: @Composable () -> Unit = {
         SidebarDrawerContent(
             username = username,
-            activePages = activePages,
+            workspaces = workspaces,
+            pages = activePages,
             trashedCount = trashedPages.size,
             selectedPageId = if (currentRoute.startsWith("editor")) selectedPageId else null,
             currentRoute = currentRoute,
             syncStatus = syncStatus,
-            onNavigateHome = {
-                closeDrawerIfNeeded()
-                innerNav.navigate("home") {
-                    popUpTo("home") { inclusive = false }
-                    launchSingleTop = true
-                }
-            },
-            onNavigateSearch = {
-                closeDrawerIfNeeded()
-                innerNav.navigate("search") { launchSingleTop = true }
-            },
-            onNavigateAskAi = {
-                closeDrawerIfNeeded()
-                innerNav.navigate("ask_ai") { launchSingleTop = true }
-            },
-            onNavigateTrash = {
-                closeDrawerIfNeeded()
-                innerNav.navigate("trash") { launchSingleTop = true }
-            },
-            onNavigateSettings = {
-                closeDrawerIfNeeded()
-                innerNav.navigate("settings") { launchSingleTop = true }
-            },
-            onOpenPage = ::openPage,
-            onCreatePage = ::createAndOpenPage,
-            onRenamePage = { id, newTitle ->
-                scope.launch { container.pageRepository.renamePage(id, newTitle) }
-            },
-            onChangeIcon = { id, icon ->
-                scope.launch { container.pageRepository.setIcon(id, icon) }
-            },
-            onToggleFavorite = { id ->
-                scope.launch { container.pageRepository.toggleFavorite(id) }
-            },
-            onMovePage = { id, newParentId ->
-                scope.launch { container.pageRepository.movePage(id, newParentId) }
-            },
-            onMoveToTrash = { id ->
-                scope.launch {
-                    val hiddenIds = PageTreeHelper.collectSubtreeIds(allNonPurged, id)
-                    container.pageRepository.moveToTrash(id)
-                    if (selectedPageId != null && selectedPageId in hiddenIds) {
-                        innerNav.popBackStack("home", inclusive = false)
-                    }
-                }
-            },
+            actions = actions,
+            onHome = { go("home") },
+            onSearch = { go("search") },
+            onAskAi = { go("ask_ai") },
+            onTrash = { go("trash") },
+            onSettings = { go("settings") },
             onSyncNow = { container.syncCoordinator.triggerSyncNow() },
         )
     }
@@ -221,18 +258,20 @@ private fun WorkspaceShell(
         WorkspaceNavHost(
             innerNav = innerNav,
             container = container,
+            workspaces = workspaces,
             activePages = activePages,
             trashedPages = trashedPages,
             syncStatus = syncStatus,
             authExpired = authExpired,
             showDrawerButton = showDrawerButton,
             onOpenDrawer = { scope.launch { drawerState.open() } },
-            onOpenPage = ::openPage,
-            onCreatePage = { createAndOpenPage(null) },
+            drawerOpen = isExpandedTablet || drawerState.targetValue == DrawerValue.Open,
+            actions = actions,
             onRequireLogin = onRequireLogin,
         )
     }
 
+    Box(Modifier.fillMaxSize()) {
     if (isExpandedTablet) {
         PermanentNavigationDrawer(
             drawerContent = drawerContent,
@@ -250,30 +289,41 @@ private fun WorkspaceShell(
             scope.launch { drawerState.close() }
         }
     }
+        // Above the round button on Home.
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (currentRoute == "home") 84.dp else 8.dp))
+    }
 }
 
 @Composable
 private fun WorkspaceNavHost(
     innerNav: androidx.navigation.NavHostController,
     container: AppContainer,
+    workspaces: List<WorkspaceEntity>,
     activePages: List<PageEntity>,
     trashedPages: List<PageEntity>,
     syncStatus: com.openvibes.notessync.data.sync.SyncStatus,
     authExpired: Boolean,
     showDrawerButton: Boolean,
     onOpenDrawer: () -> Unit,
-    onOpenPage: (String) -> Unit,
-    onCreatePage: () -> Unit,
+    drawerOpen: Boolean,
+    actions: NoteActions,
     onRequireLogin: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val onOpenPage = actions.open
 
     NavHost(
         navController = innerNav,
         startDestination = "home",
+        // A page comes in from the side it will leave to: short, and out of the way.
+        enterTransition = { fadeIn(tween(180)) + slideInHorizontally(tween(260, easing = EaseOutCubic)) { it / 10 } },
+        exitTransition = { fadeOut(tween(120)) },
+        popEnterTransition = { fadeIn(tween(180)) },
+        popExitTransition = { fadeOut(tween(140)) + slideOutHorizontally(tween(200, easing = EaseOutCubic)) { it / 10 } },
     ) {
         composable("home") {
             HomeScreen(
+                workspaces = workspaces,
                 activePages = activePages,
                 syncStatus = syncStatus,
                 authExpired = authExpired,
@@ -281,8 +331,7 @@ private fun WorkspaceNavHost(
                 onOpenDrawer = onOpenDrawer,
                 onOpenSearch = { innerNav.navigate("search") },
                 onOpenAskAi = { innerNav.navigate("ask_ai") },
-                onCreatePage = onCreatePage,
-                onOpenPage = onOpenPage,
+                actions = actions,
                 onSyncNow = { container.syncCoordinator.triggerSyncNow() },
                 onReSignIn = onRequireLogin,
             )
@@ -299,8 +348,8 @@ private fun WorkspaceNavHost(
             )
             EditorScreen(
                 viewModel = vm,
-                showDrawerButton = showDrawerButton,
-                onOpenDrawer = onOpenDrawer,
+                actions = actions,
+                drawerOpen = drawerOpen,
                 onNavigateBack = { innerNav.popBackStack() },
                 onOpenPage = onOpenPage,
                 onOpenAskAiForPage = { pid -> innerNav.navigate("ask_ai?pageId=$pid") },
@@ -311,8 +360,6 @@ private fun WorkspaceNavHost(
             val vm: SearchViewModel = viewModel(factory = SearchViewModel.Factory(container))
             SearchScreen(
                 viewModel = vm,
-                showDrawerButton = showDrawerButton,
-                onOpenDrawer = onOpenDrawer,
                 onNavigateBack = { innerNav.popBackStack() },
                 onOpenPage = onOpenPage,
             )
@@ -335,8 +382,6 @@ private fun WorkspaceNavHost(
             )
             AskAiScreen(
                 viewModel = vm,
-                showDrawerButton = showDrawerButton,
-                onOpenDrawer = onOpenDrawer,
                 onNavigateBack = { innerNav.popBackStack() },
                 onOpenPage = onOpenPage,
             )
@@ -345,8 +390,6 @@ private fun WorkspaceNavHost(
         composable("trash") {
             TrashScreen(
                 trashedPages = trashedPages,
-                showDrawerButton = showDrawerButton,
-                onOpenDrawer = onOpenDrawer,
                 onNavigateBack = { innerNav.popBackStack() },
                 onRestore = { id -> scope.launch { container.pageRepository.restoreFromTrash(id) } },
                 onPurge = { id -> scope.launch { container.pageRepository.purgePage(id) } },
@@ -358,8 +401,6 @@ private fun WorkspaceNavHost(
             val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(container))
             SettingsScreen(
                 viewModel = vm,
-                showDrawerButton = showDrawerButton,
-                onOpenDrawer = onOpenDrawer,
                 onNavigateBack = { innerNav.popBackStack() },
                 onLoggedOut = onRequireLogin,
             )

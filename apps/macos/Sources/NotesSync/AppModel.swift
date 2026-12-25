@@ -32,6 +32,8 @@ final class AppModel {
     let ai = AIModel()
     @ObservationIgnored private var storeObserver: LocalStore.ObserverToken?
     @ObservationIgnored private var refreshScheduled = false
+    /// A deleted workspace can't come back under its old id, so undo makes a new one: old id → new id.
+    @ObservationIgnored var workspaceAlias: [String: String] = [:]
     @ObservationIgnored private var activationObservers: [NSObjectProtocol] = []
 
     // Session
@@ -46,18 +48,26 @@ final class AppModel {
     private(set) var history: [Destination] = []
     private(set) var historyIndex = -1
     var expanded: Set<String> = []
+    var collapsedWorkspaces: Set<String> = []
     var syncStatus = SyncStatus()
 
     // UI state
     var showQuickSwitcher = false
     var showInspector = false
+    var showNewWorkspaceSheet = false
     var renamingID: String?
+    var renamingWorkspaceID: String?
     var iconPickerFor: String?
+    var workspaceIconPickerFor: String?
     /// The page whose cover picker should open (from the sidebar's menu).
     var coverPickerFor: String?
     var draggingPageID: String?
+    var draggingWorkspaceID: String?
+    var workspaceToDelete: LocalWorkspace?
     var pagePicker: PagePicker?
     var transformJob: AIJob?
+    /// The page whose older versions are showing.
+    var historyPageID: String?
     var confirmLogout = false
     var toast: String?
     /// "Uploading photo.jpg…" while a file upload or text import runs.
@@ -100,6 +110,12 @@ final class AppModel {
         editor.onImportPDF = { [weak self] block in self?.choosePDFs(at: block) }
         editor.onDropFiles = { [weak self] urls, block in self?.addDroppedFiles(urls, at: block) }
         editor.onImportText = { [weak self] block in self?.chooseFileToImportText(at: block) }
+        editor.onShowPage = { [weak self] id in
+            guard let self, self.tree.isLive(id) else { return }
+            self.open(id)
+        }
+        editor.onUndo = { [weak self] in self?.undo() }
+        editor.onRedo = { [weak self] in self?.redo() }
         editor.onOpenFile = { [weak self] id in self?.openFile(id) }
     }
 
@@ -189,6 +205,7 @@ final class AppModel {
         history = []
         historyIndex = -1
         editor.load(pageID: nil)
+        editor.undoStack.removeAll()
         ai.reset()
         knownUsername = ""
         syncStatus = SyncStatus()
@@ -248,7 +265,7 @@ final class AppModel {
     }
 
     func refreshTree() {
-        tree = PageTree(store.allPagesMeta())
+        tree = PageTree(store.allPagesMeta(), workspaces: store.liveWorkspaces())
         if case .page(let id) = destination {
             if tree.page(id) == nil {
                 destination = nil
@@ -301,6 +318,9 @@ final class AppModel {
             editor.readOnly = !tree.isLive(id)
             editor.load(pageID: id)
             expanded.formUnion(tree.ancestors(of: id).map(\.id))
+            if let wsID = tree.effectiveWorkspaceId(of: id) {
+                collapsedWorkspaces.remove(wsID)
+            }
             store.setValue(id, for: "last_page")
             ai.pageChanged(to: id)
         case .trash:
@@ -335,12 +355,65 @@ final class AppModel {
         else if let first = tree.roots().first { open(first.id) }
     }
 
+    // MARK: Workspace actions
+
+    @discardableResult
+    func newWorkspace(name: String, icon: String? = nil) -> String {
+        let lw = store.createWorkspace(name: name, icon: icon)
+        collapsedWorkspaces.remove(lw.id)
+        refreshTree()
+        coordinator?.noteLocalEdit()
+        recordUndo("New Workspace",
+                   undo: { app in app.removeWorkspace(lw.id) != nil },
+                   redo: { app in app.bringBackWorkspace(lw.workspace, pages: []); return true })
+        return lw.id
+    }
+
+    func renameWorkspace(_ id: String, to name: String) {
+        undoable("Rename Workspace", workspace: id) { store.renameWorkspace(id: id, to: name) }
+    }
+
+    func setWorkspaceIcon(_ id: String, _ icon: String?) {
+        undoable("Change Icon", workspace: id) { store.setWorkspaceIcon(id: id, icon) }
+    }
+
+    func moveWorkspace(_ id: String, before beforeID: String?) {
+        undoable("Move Workspace", workspace: id) { store.moveWorkspace(id: id, before: beforeID) }
+    }
+
+    func moveWorkspaceByOffset(_ id: String, delta: Int) {
+        let list = tree.workspaces
+        guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        let target = idx + delta
+        guard list.indices.contains(target) else { return }
+        let beforeID: String?
+        if delta < 0 {
+            beforeID = list[target].id
+        } else {
+            beforeID = list.indices.contains(target + 1) ? list[target + 1].id : nil
+        }
+        moveWorkspace(id, before: beforeID)
+    }
+
+    func deleteWorkspace(_ id: String) {
+        guard let ws = store.workspace(id: id)?.workspace else { return }
+        guard let pages = removeWorkspace(id) else { return }
+        recordUndo("Delete Workspace",
+                   undo: { app in app.bringBackWorkspace(ws, pages: pages); return true },
+                   redo: { app in app.removeWorkspace(id) != nil })
+        showToast("Deleted \(ws.displayName) · pages moved to Personal")
+    }
+
     // MARK: Page actions
 
     @discardableResult
-    func newPage(parent: String? = nil, title: String = "") -> String {
-        let p = store.createPage(parentId: parent, title: title)
+    func newPage(parent: String? = nil, workspace: String? = nil, title: String = "") -> String {
+        let effWS = parent != nil ? nil : workspace
+        let p = store.createPage(parentId: parent, workspaceId: effWS, title: title)
         if let parent { expanded.insert(parent) }
+        if let wsID = p.page.workspaceId {
+            collapsedWorkspaces.remove(wsID)
+        }
         refreshTree()
         open(p.id)
         editor.focusTitle()
@@ -349,20 +422,17 @@ final class AppModel {
     }
 
     func rename(_ id: String, to title: String) {
-        store.setTitle(id: id, title)
-        coordinator?.noteLocalEdit()
+        undoable("Rename", page: id) { store.setTitle(id: id, title) }
         if id == currentPageID { editor.title = title }
     }
 
     func setIcon(_ id: String, _ icon: String?) {
-        store.setIcon(id: id, icon)
-        coordinator?.noteLocalEdit()
+        undoable("Change Icon", page: id) { store.setIcon(id: id, icon) }
     }
 
     func toggleFavorite(_ id: String) {
         let now = tree.page(id)?.page.isFavorite ?? false
-        store.setFavorite(id: id, !now)
-        coordinator?.noteLocalEdit()
+        undoable("Favorite", page: id) { store.setFavorite(id: id, !now) }
     }
 
     func duplicate(_ id: String) {
@@ -374,6 +444,24 @@ final class AppModel {
     }
 
     func moveToTrash(_ id: String) {
+        guard tree.isLive(id) else { return }
+        let open = currentPageID
+        trash(id)
+        let movedAway = currentPageID != open
+        recordUndo("Move to Trash", page: id,
+                   undo: { app in
+                       guard let lp = app.store.page(id: id), !lp.page.purged else { return false }
+                       app.store.restore(id: id)
+                       app.refreshTree()
+                       app.coordinator?.noteLocalEdit()
+                       if movedAway, let open { app.open(open) }
+                       return true
+                   },
+                   redo: { app in app.trash(id); return true })
+        showToast("Moved to Trash · ⌘Z to undo")
+    }
+
+    private func trash(_ id: String) {
         let parent = tree.page(id)?.page.parentId
         store.trash(id: id)
         refreshTree()
@@ -381,34 +469,54 @@ final class AppModel {
         if let cur = currentPageID, cur == id || tree.ancestors(of: cur).contains(where: { $0.id == id }) {
             if let parent, tree.isLive(parent) { open(parent) } else if let first = tree.roots().first { open(first.id) } else { destination = nil; editor.load(pageID: nil) }
         }
-        showToast("Moved to Trash")
     }
 
     func restore(_ id: String) {
-        store.restore(id: id)
-        refreshTree()
-        coordinator?.noteLocalEdit()
+        undoable("Restore", page: id) { store.restore(id: id) }
         showToast("Restored")
     }
 
     func deleteForever(_ id: String) {
+        editor.undoStack.drop(pages: Set(store.descendantIDs(of: id) + [id]))
         store.purge(id: id)
         refreshTree()
         coordinator?.noteLocalEdit()
     }
 
     func emptyTrash() {
-        for p in tree.trashRoots() { store.purge(id: p.id) }
+        for p in tree.trashRoots() {
+            editor.undoStack.drop(pages: Set(store.descendantIDs(of: p.id) + [p.id]))
+            store.purge(id: p.id)
+        }
         refreshTree()
         coordinator?.noteLocalEdit()
     }
 
-    /// Drag and drop in the sidebar.
+    /// Drag and drop / menu move in the sidebar.
     func movePage(_ id: String, toParent parent: String?, before sibling: String?) {
-        if store.move(id: id, toParent: parent, before: sibling) {
-            if let parent { expanded.insert(parent) }
-            refreshTree()
-            coordinator?.noteLocalEdit()
+        undoable("Move Page", page: id) {
+            if store.move(id: id, toParent: parent, before: sibling), let parent { expanded.insert(parent) }
+        }
+    }
+
+    /// Move a page into a workspace (`workspace != nil`) or out to Personal (`workspace == nil`).
+    func movePage(_ id: String, toParent parent: String?, workspace: String?, before sibling: String? = nil) {
+        var moved = false
+        undoable("Move Page", page: id) { moved = store.move(id: id, toParent: parent, workspaceId: workspace, before: sibling) }
+        if moved {
+            if let parent {
+                expanded.insert(parent)
+            } else if let workspace {
+                collapsedWorkspaces.remove(workspace)
+            }
+            if parent == nil {
+                if let workspace, let ws = tree.workspace(workspace) {
+                    let prefix = ws.workspace.icon.map { "\($0) " } ?? ""
+                    showToast("Moved to \(prefix)\(ws.workspace.displayName)")
+                } else {
+                    showToast("Moved to Personal")
+                }
+            }
         }
     }
 
@@ -451,7 +559,13 @@ final class AppModel {
     }
 
     func pathString(_ id: String) -> String {
-        tree.ancestors(of: id).map { $0.page.displayTitle }.joined(separator: " › ")
+        var parts: [String] = []
+        if let wsID = tree.effectiveWorkspaceId(of: id), let ws = tree.workspace(wsID) {
+            let label = [ws.workspace.icon, ws.workspace.displayName].compactMap { $0 }.joined(separator: " ")
+            parts.append(label)
+        }
+        parts.append(contentsOf: tree.ancestors(of: id).map { $0.page.displayTitle })
+        return parts.joined(separator: " › ")
     }
 
     // MARK: AI

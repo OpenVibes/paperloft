@@ -12,8 +12,10 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
 
     private let lock = NSLock()
     private var _pages: [String: Page] = [:]
+    private var _workspaces: [String: Workspace] = [:]
     private var seq = 0
     private var _pushes: [[PushChange]] = []
+    private var _wsPushes: [[WorkspacePushChange]] = []
     private var _pullSince: [Int] = []
     var outcomes: [String: Outcome] = [:]
     var failure: APIError?
@@ -48,19 +50,33 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
         }
     }
 
-    func push(deviceId: String, changes: [PushChange]) async throws -> PushResponse {
-        lock.withLock { _pushes.append(changes) }
+    func push(deviceId: String, changes: [PushChange], workspaces: [WorkspacePushChange]) async throws -> PushResponse {
+        lock.withLock {
+            if !changes.isEmpty { _pushes.append(changes) }
+            if !workspaces.isEmpty { _wsPushes.append(workspaces) }
+        }
         if let failure { throw failure }
         if let poisonedID, changes.contains(where: { $0.id == poisonedID }) {
             throw APIError.server(status: 422, code: "invalid_request", message: "title too long")
         }
         await duringPush?(changes)
+        var wsResults: [WorkspacePushResult] = []
+        for wc in workspaces {
+            lock.withLock {
+                seq += 1
+                let rev = (_workspaces[wc.id]?.rev ?? 0) + 1
+                let w = Workspace(id: wc.id, name: wc.name, icon: wc.icon, sortOrder: wc.sortOrder,
+                                  createdAt: wc.createdAt, updatedAt: wc.updatedAt, purged: wc.purged, rev: rev, seq: seq)
+                _workspaces[w.id] = w
+                wsResults.append(WorkspacePushResult(id: w.id, status: .applied, workspace: w))
+            }
+        }
         var results: [PushResult] = []
         for c in changes {
             let current = lock.withLock { _pages[c.id] }
             func fields(_ base: Page) -> Page {
                 var p = base
-                p.parentId = c.parentId; p.title = c.title; p.icon = c.icon; p.content = c.content
+                p.parentId = c.parentId; p.workspaceId = c.workspaceId; p.title = c.title; p.icon = c.icon; p.content = c.content
                 p.sortOrder = c.sortOrder; p.isFavorite = c.isFavorite; p.createdAt = c.createdAt
                 p.updatedAt = c.updatedAt; p.deletedAt = c.deletedAt; p.purged = c.purged
                 return p
@@ -84,7 +100,7 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
                 var p = current ?? Page(id: c.id)
                 p.content = serverContent
                 p.rev += 1
-                let copy = Page(parentId: c.parentId, title: c.title + " (conflict copy)", content: c.content,
+                let copy = Page(parentId: c.parentId, workspaceId: c.workspaceId, title: c.title + " (conflict copy)", content: c.content,
                                 sortOrder: c.sortOrder + 1, createdAt: .now, rev: 1)
                 results.append(PushResult(id: c.id, status: .conflict, page: bump(p), conflictCopy: bump(copy)))
             case .apply:
@@ -93,16 +109,18 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
                 results.append(PushResult(id: c.id, status: .applied, page: bump(p)))
             }
         }
-        return PushResponse(results: results, cursor: lock.withLock { seq })
+        return PushResponse(results: results, workspaceResults: wsResults, cursor: lock.withLock { seq })
     }
 
     func pull(since: Int, limit: Int) async throws -> PullResponse {
         lock.withLock { _pullSince.append(since) }
         if let failure { throw failure }
         let all = lock.withLock { _pages.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq } }
+        let allWS = lock.withLock { _workspaces.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq } }
         let size = min(limit, pullPageSize ?? limit)
         let batch = Array(all.prefix(size))
-        return PullResponse(pages: batch, cursor: batch.last?.seq ?? since, hasMore: all.count > batch.count)
+        let maxSeq = max(since, max(batch.last?.seq ?? since, allWS.last?.seq ?? since))
+        return PullResponse(pages: batch, workspaces: allWS, cursor: maxSeq, hasMore: all.count > batch.count)
     }
 }
 
@@ -393,5 +411,16 @@ final class SyncEngineTests: XCTestCase {
         XCTAssertEqual(server.pushes.count, 2)
         XCTAssertEqual(server.pages[p.id]?.content, "typed during the sync")
         XCTAssertFalse(store.page(id: p.id)!.dirty)
+    }
+
+    func testWorkspacesPushAndPull() async {
+        let ws = store.createWorkspace(name: "Studio", icon: "🎨")
+        let p = store.createPage(workspaceId: ws.id, title: "Draft")
+        let r = await engine.sync()
+        XCTAssertEqual(r.state, .synced)
+        XCTAssertFalse(store.workspace(id: ws.id)!.dirty)
+        XCTAssertEqual(store.workspace(id: ws.id)?.workspace.rev, 1)
+        XCTAssertEqual(server.pages[p.id]?.workspaceId, ws.id)
+        XCTAssertEqual(store.pendingCount(), 0)
     }
 }

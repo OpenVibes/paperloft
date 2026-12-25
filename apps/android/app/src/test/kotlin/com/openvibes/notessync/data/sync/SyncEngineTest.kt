@@ -1,11 +1,14 @@
 package com.openvibes.notessync.data.sync
 
 import com.openvibes.notessync.data.local.PageEntity
+import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.remote.PageDto
 import com.openvibes.notessync.data.remote.SyncChangeResultDto
 import com.openvibes.notessync.data.remote.SyncPullResponse
 import com.openvibes.notessync.data.remote.SyncPushRequest
 import com.openvibes.notessync.data.remote.SyncPushResponse
+import com.openvibes.notessync.data.remote.SyncWorkspaceResultDto
+import com.openvibes.notessync.data.remote.WorkspaceDto
 import com.openvibes.notessync.util.ConflictTitleHelper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -21,6 +24,26 @@ class SyncEngineTest {
     private class FakePageSyncStore(initial: List<PageEntity> = emptyList()) : PageSyncStore {
         val pages = LinkedHashMap<String, PageEntity>().apply {
             initial.forEach { put(it.id, it) }
+        }
+        val workspaces = LinkedHashMap<String, WorkspaceEntity>()
+
+        override suspend fun getDirtyWorkspaces(): List<WorkspaceEntity> =
+            workspaces.values.filter { it.dirty }
+
+        override suspend fun getWorkspaceById(id: String): WorkspaceEntity? = workspaces[id]
+
+        override suspend fun upsertWorkspace(workspace: WorkspaceEntity) {
+            workspaces[workspace.id] = workspace
+        }
+
+        override suspend fun deleteWorkspaceById(id: String) {
+            workspaces.remove(id)
+        }
+
+        override suspend fun clearWorkspaceFromPages(workspaceId: String) {
+            pages.entries.filter { it.value.workspaceId == workspaceId }.forEach { (k, v) ->
+                pages[k] = v.copy(workspaceId = null)
+            }
         }
 
         override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
@@ -428,5 +451,28 @@ class SyncEngineTest {
 
         val sentIds = api.pushRequests.single().changes.map { it.id }
         assertEquals(listOf("parent", "child"), sentIds)
+    }
+
+    @Test
+    fun pulledPurgedWorkspaceClearsPagesWorkspaceId() = runTest {
+        val store = FakePageSyncStore(listOf(localPage(id = "p1", rev = 1, baseRev = 1, dirty = false).copy(workspaceId = "ws-1")))
+        store.workspaces["ws-1"] = WorkspaceEntity(
+            id = "ws-1", name = "Work", icon = "💼", sortOrder = 1024.0,
+            createdAt = "2026-12-01T10:00:00.000Z", updatedAt = "2026-12-01T10:00:00.000Z",
+            rev = 1, seq = 1, baseRev = 1, dirty = false,
+        )
+        val meta = FakeSyncMetadataStore()
+        val purgedWs = WorkspaceDto(
+            id = "ws-1", name = "", icon = null, sortOrder = 1024.0,
+            createdAt = "2026-12-01T10:00:00.000Z", updatedAt = "2026-12-01T11:00:00.000Z",
+            purged = true, rev = 2, seq = 5,
+        )
+        val api = FakeSyncRemoteApi(
+            onPull = { _, _ -> SyncPullResponse(pages = emptyList(), cursor = 5L, hasMore = false, workspaces = listOf(purgedWs)) },
+        )
+        val engine = SyncEngine(store, api, meta)
+        engine.syncNow()
+        assertNull(store.workspaces["ws-1"])
+        assertNull(store.pages["p1"]?.workspaceId)
     }
 }

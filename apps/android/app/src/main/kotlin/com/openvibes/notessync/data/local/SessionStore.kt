@@ -183,7 +183,7 @@ class SessionStore(
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_CURSOR = longPreferencesKey("sync_cursor")
         private val KEY_CURSOR_SCHEMA = intPreferencesKey("sync_cursor_schema")
-        private const val CURSOR_SCHEMA = 2
+        private const val CURSOR_SCHEMA = 3
         private val KEY_LAST_SYNC_AT = stringPreferencesKey("last_sync_at")
         private val KEY_AUTH_EXPIRED = booleanPreferencesKey("auth_expired")
 

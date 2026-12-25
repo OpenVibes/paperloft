@@ -1,61 +1,41 @@
 package com.openvibes.notessync.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,593 +44,349 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.openvibes.notessync.R
 import com.openvibes.notessync.data.local.PageEntity
+import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.repository.PageTreeHelper
 import com.openvibes.notessync.data.repository.PageTreeNode
 import com.openvibes.notessync.data.sync.SyncStatus
 import com.openvibes.notessync.util.ConflictTitleHelper
 import com.openvibes.notessync.util.TimeUtil
 
-private data class FlattenedTreeRow(
-    val node: PageTreeNode,
-    val isExpanded: Boolean,
-)
+private data class TreeRow(val node: PageTreeNode, val open: Boolean)
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun flatten(roots: List<PageTreeNode>, open: Map<String, Boolean>): List<TreeRow> {
+    val rows = mutableListOf<TreeRow>()
+    fun add(node: PageTreeNode) {
+        val isOpen = open[node.page.id] == true
+        rows += TreeRow(node, isOpen)
+        if (isOpen) node.children.forEach(::add)
+    }
+    roots.forEach(::add)
+    return rows
+}
+
+/**
+ * The sidebar: Favorites, the workspaces, then Personal (pages in no workspace), which is a section of its own
+ * and always open. A tap on a workspace opens or closes it; a long press on anything shows what it can do.
+ */
 @Composable
 fun SidebarDrawerContent(
     username: String?,
-    activePages: List<PageEntity>,
+    workspaces: List<WorkspaceEntity>,
+    pages: List<PageEntity>,
     trashedCount: Int,
     selectedPageId: String?,
     currentRoute: String,
     syncStatus: SyncStatus,
-    onNavigateHome: () -> Unit,
-    onNavigateSearch: () -> Unit,
-    onNavigateAskAi: () -> Unit,
-    onNavigateTrash: () -> Unit,
-    onNavigateSettings: () -> Unit,
-    onOpenPage: (String) -> Unit,
-    onCreatePage: (parentId: String?) -> Unit,
-    onRenamePage: (pageId: String, newTitle: String) -> Unit,
-    onChangeIcon: (pageId: String, icon: String?) -> Unit,
-    onToggleFavorite: (pageId: String) -> Unit,
-    onMovePage: (pageId: String, newParentId: String?) -> Unit,
-    onMoveToTrash: (pageId: String) -> Unit,
+    actions: NoteActions,
+    onHome: () -> Unit,
+    onSearch: () -> Unit,
+    onAskAi: () -> Unit,
+    onTrash: () -> Unit,
+    onSettings: () -> Unit,
     onSyncNow: () -> Unit,
 ) {
-    val expandedState = remember { mutableStateMapOf<String, Boolean>() }
-    var actionTargetPage by remember { mutableStateOf<PageEntity?>(null) }
-    var renameTargetPage by remember { mutableStateOf<PageEntity?>(null) }
-    var iconTargetPage by remember { mutableStateOf<PageEntity?>(null) }
-    var moveTargetPage by remember { mutableStateOf<PageEntity?>(null) }
-    var errorDetailPage by remember { mutableStateOf<PageEntity?>(null) }
+    val openPages = remember { mutableStateMapOf<String, Boolean>() }
+    val closedWorkspaces = remember { mutableStateMapOf<String, Boolean>() }
+    var pageMenu by remember { mutableStateOf<PageEntity?>(null) }
+    var workspaceMenu by remember { mutableStateOf<WorkspaceEntity?>(null) }
+    var newWorkspace by remember { mutableStateOf(false) }
 
-    val treeRoots = remember(activePages) { PageTreeHelper.buildTree(activePages) }
-    val favorites = remember(activePages) {
-        activePages.filter { it.isFavorite }.sortedWith(PageTreeHelper.PAGE_ORDER_COMPARATOR)
-    }
+    val live = remember(workspaces) { workspaces.map { it.id }.toSet() }
+    val byId = remember(pages) { pages.associateBy { it.id } }
+    val favorites = remember(pages) { pages.filter { it.isFavorite }.sortedWith(PageTreeHelper.PAGE_ORDER_COMPARATOR) }
+    val trees = remember(pages, workspaces) { workspaces.associate { it.id to PageTreeHelper.buildTreeForWorkspace(pages, it.id, live) } }
+    val personal = remember(pages, live) { PageTreeHelper.buildTreeForWorkspace(pages, null, live) }
 
-    val flattenedTree = remember(treeRoots, expandedState.toMap()) {
-        val rows = mutableListOf<FlattenedTreeRow>()
-        fun append(node: PageTreeNode) {
-            val isExpanded = expandedState[node.page.id] ?: (node.depth == 0)
-            rows.add(FlattenedTreeRow(node, isExpanded))
-            if (isExpanded) {
-                node.children.forEach(::append)
-            }
-        }
-        treeRoots.forEach(::append)
-        rows
+    // The open page is always visible in the tree.
+    LaunchedEffect(selectedPageId) {
+        val id = selectedPageId ?: return@LaunchedEffect
+        PageTreeHelper.breadcrumbsFor(id, byId).forEach { openPages[it.id] = true }
+        PageTreeHelper.effectiveWorkspaceId(id, byId, live)?.let { closedWorkspaces.remove(it) }
     }
 
     ModalDrawerSheet(
-        modifier = Modifier.width(308.dp),
+        modifier = Modifier.width(316.dp),
         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+        drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxHeight()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-        ) {
-            // Workspace Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Paperloft",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+        Column(Modifier.fillMaxHeight()) {
+            Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppMark(34.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("Paperloft", style = MaterialTheme.typography.titleLarge)
                     if (!username.isNullOrBlank()) {
-                        Text(
-                            text = "@$username",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Text(username, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                IconButton(onClick = { onCreatePage(null) }) {
-                    Icon(Icons.Outlined.Add, contentDescription = "New page")
                 }
             }
+            NavRow(Icons.Outlined.Home, "Home", currentRoute == "home", onHome)
+            NavRow(Icons.Outlined.Search, "Search", currentRoute == "search", onSearch)
+            NavRow(Icons.Outlined.AutoAwesome, "Ask AI", currentRoute.startsWith("ask_ai"), onAskAi)
 
-            // Primary navigation items
-            NavigationDrawerItem(
-                label = { Text("Home") },
-                icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
-                selected = currentRoute == "home",
-                onClick = onNavigateHome,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
-                colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-            )
-            NavigationDrawerItem(
-                label = { Text("Search") },
-                icon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                selected = currentRoute == "search",
-                onClick = onNavigateSearch,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
-                colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-            )
-            NavigationDrawerItem(
-                label = { Text("Ask AI") },
-                icon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
-                selected = currentRoute.startsWith("ask_ai"),
-                onClick = onNavigateAskAi,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
-                colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-            )
-
-            Spacer(Modifier.height(6.dp))
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-            // Scrollable Favorites + Page tree
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-            ) {
-                if (favorites.isNotEmpty()) {
-                    item(key = "header-favorites") {
-                        Text(
-                            text = "FAVORITES",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-                        )
-                    }
-                    items(favorites, key = { "fav-${it.id}" }) { page ->
-                        SidebarPageRow(
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp)) {
+                fun tree(prefix: String, roots: List<PageTreeNode>, base: Int) =
+                    items(flatten(roots, openPages), key = { "$prefix-${it.node.page.id}" }) { row ->
+                        val page = row.node.page
+                        PageRow(
                             page = page,
-                            depth = 0,
-                            hasChildren = false,
-                            isExpanded = false,
-                            isSelected = page.id == selectedPageId,
-                            isConflict = ConflictTitleHelper.isConflictCopy(page.title),
-                            onToggleExpand = {},
-                            onClick = { onOpenPage(page.id) },
-                            onLongClick = { actionTargetPage = page },
+                            depth = base + row.node.depth,
+                            selected = page.id == selectedPageId,
+                            open = if (row.node.children.isEmpty()) null else row.open,
+                            onToggle = { openPages[page.id] = !row.open },
+                            onClick = { actions.open(page.id) },
+                            onLongClick = { pageMenu = page },
+                            modifier = Modifier.animateItem(),
                         )
                     }
-                    item(key = "fav-spacer") { Spacer(Modifier.height(8.dp)) }
-                }
 
-                item(key = "header-pages") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 18.dp, end = 8.dp, top = 4.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "PAGES",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        IconButton(
-                            onClick = { onCreatePage(null) },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.Add,
-                                contentDescription = "New top-level page",
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                if (favorites.isNotEmpty()) {
+                    item(key = "favorites") { SectionHeader("Favorites") }
+                    items(favorites, key = { "fav-${it.id}" }) { page ->
+                        PageRow(page, 0, page.id == selectedPageId, null, {}, { actions.open(page.id) }, { pageMenu = page })
                     }
                 }
 
-                if (flattenedTree.isEmpty()) {
-                    item(key = "empty-tree") {
-                        Text(
-                            text = "No pages yet. Tap + New page below.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                item(key = "workspaces") { SectionHeader("Workspaces", "New workspace") { newWorkspace = true } }
+                if (workspaces.isEmpty()) {
+                    item(key = "no-workspaces") { EmptyRow("Group pages by project or topic") { newWorkspace = true } }
+                }
+                for (ws in workspaces) {
+                    val closed = closedWorkspaces[ws.id] == true
+                    item(key = "ws-${ws.id}") {
+                        WorkspaceRow(
+                            workspace = ws,
+                            count = if (closed) PageTreeHelper.countPagesInWorkspace(pages, ws.id, live) else null,
+                            onToggle = { closedWorkspaces[ws.id] = !closed },
+                            onLongClick = { workspaceMenu = ws },
+                            onAdd = { closedWorkspaces.remove(ws.id); actions.create(null, ws.id) },
+                            modifier = Modifier.animateItem(),
                         )
                     }
-                } else {
-                    items(flattenedTree, key = { "tree-${it.node.page.id}" }) { row ->
-                        SidebarPageRow(
-                            page = row.node.page,
-                            depth = row.node.depth,
-                            hasChildren = row.node.children.isNotEmpty(),
-                            isExpanded = row.isExpanded,
-                            isSelected = row.node.page.id == selectedPageId,
-                            isConflict = row.node.isConflict,
-                            onToggleExpand = {
-                                expandedState[row.node.page.id] = !row.isExpanded
-                            },
-                            onClick = { onOpenPage(row.node.page.id) },
-                            onLongClick = { actionTargetPage = row.node.page },
-                        )
+                    if (!closed) {
+                        val roots = trees[ws.id].orEmpty()
+                        if (roots.isEmpty()) item(key = "ws-none-${ws.id}") { EmptyRow("New page", 1) { actions.create(null, ws.id) } }
+                        tree("ws-${ws.id}", roots, 1)
                     }
                 }
+
+                item(key = "personal") { SectionHeader("Personal", "New page in Personal") { actions.create(null, null) } }
+                if (personal.isEmpty()) item(key = "no-personal") { EmptyRow("New page") { actions.create(null, null) } }
+                tree("own", personal, 0)
             }
 
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-
-            // Footer actions
-            NavigationDrawerItem(
-                label = { Text("+ New page") },
-                icon = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                selected = false,
-                onClick = { onCreatePage(null) },
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
-                colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-            )
-            NavigationDrawerItem(
-                label = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Trash")
-                        if (trashedCount > 0) {
-                            Text(
-                                text = trashedCount.toString(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                icon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
-                selected = currentRoute == "trash",
-                onClick = onNavigateTrash,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
-                colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-            )
-            NavigationDrawerItem(
-                label = { Text("Settings") },
-                icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
-                selected = currentRoute == "settings",
-                onClick = onNavigateSettings,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 1.dp),
-                colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
-            )
-
-            // Sync status line
-            SyncStatusFooter(
-                status = syncStatus,
-                onClick = onSyncNow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            )
-        }
-    }
-
-    // Long-press / overflow bottom sheet menu
-    actionTargetPage?.let { target ->
-        ModalBottomSheet(onDismissRequest = { actionTargetPage = null }) {
-            Column(modifier = Modifier.padding(bottom = 24.dp)) {
-                Text(
-                    text = "${target.icon.orEmpty()} ${target.title.ifBlank { "Untitled" }}".trim(),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-                HorizontalDivider()
-                if (!target.syncError.isNullOrBlank()) {
-                    ListItem(
-                        headlineContent = { Text("Sync error details", color = MaterialTheme.colorScheme.error) },
-                        supportingContent = { Text(target.syncError, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        leadingContent = {
-                            Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                        },
-                        modifier = Modifier.clickable {
-                            actionTargetPage = null
-                            errorDetailPage = target
-                        },
-                    )
-                }
-                ListItem(
-                    headlineContent = { Text("Add sub-page") },
-                    leadingContent = { Icon(Icons.Outlined.Add, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        actionTargetPage = null
-                        expandedState[target.id] = true
-                        onCreatePage(target.id)
-                    },
-                )
-                ListItem(
-                    headlineContent = { Text("Rename") },
-                    leadingContent = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        actionTargetPage = null
-                        renameTargetPage = target
-                    },
-                )
-                ListItem(
-                    headlineContent = { Text("Change icon") },
-                    leadingContent = { Icon(Icons.Outlined.EmojiEmotions, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        actionTargetPage = null
-                        iconTargetPage = target
-                    },
-                )
-                ListItem(
-                    headlineContent = {
-                        Text(if (target.isFavorite) "Remove from Favorites" else "Add to Favorites")
-                    },
-                    leadingContent = {
-                        Icon(
-                            if (target.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
-                            contentDescription = null,
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        actionTargetPage = null
-                        onToggleFavorite(target.id)
-                    },
-                )
-                ListItem(
-                    headlineContent = { Text("Move to…") },
-                    leadingContent = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        actionTargetPage = null
-                        moveTargetPage = target
-                    },
-                )
-                ListItem(
-                    headlineContent = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
-                    leadingContent = {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                    },
-                    modifier = Modifier.clickable {
-                        actionTargetPage = null
-                        onMoveToTrash(target.id)
-                    },
-                )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SyncLine(syncStatus, onSyncNow, Modifier.weight(1f))
+                BarButton(Icons.Outlined.DeleteOutline, if (trashedCount > 0) "Trash, $trashedCount pages" else "Trash", onTrash,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                BarButton(Icons.Outlined.Settings, "Settings", onSettings, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 
-    renameTargetPage?.let { target ->
-        var text by remember(target.id) { mutableStateOf(target.title) }
-        AlertDialog(
-            onDismissRequest = { renameTargetPage = null },
-            title = { Text("Rename page") },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it.take(500) },
-                    singleLine = true,
-                    placeholder = { Text("Untitled") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onRenamePage(target.id, text)
-                        renameTargetPage = null
-                    }
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTargetPage = null }) { Text("Cancel") }
-            },
-        )
-    }
+    pageMenu?.let { target -> PageActionSheet(byId[target.id] ?: target, pages, workspaces, actions) { pageMenu = null } }
+    workspaceMenu?.let { WorkspaceActionSheet(it, actions) { workspaceMenu = null } }
+    if (newWorkspace) NewWorkspaceDialog(actions.createWorkspace) { newWorkspace = false }
+}
 
-    iconTargetPage?.let { target ->
-        EmojiPickerSheet(
-            currentIcon = target.icon,
-            onSelect = { emoji -> onChangeIcon(target.id, emoji) },
-            onDismiss = { iconTargetPage = null },
-        )
-    }
+/** The app's icon, drawn small. */
+@Composable
+fun AppMark(size: Dp, modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(R.drawable.ic_launcher_foreground),
+        contentDescription = null,
+        modifier = modifier.size(size).clip(RoundedCornerShape(size * 0.26f)).background(Color(0xFFFCD344)).scale(1.45f),
+    )
+}
 
-    moveTargetPage?.let { target ->
-        val excluded = remember(activePages, target.id) {
-            PageTreeHelper.collectSubtreeIds(activePages, target.id)
-        }
-        PagePickerDialog(
-            title = "Move \"${target.title.ifBlank { "Untitled" }}\" to",
-            pages = activePages,
-            excludedIds = excluded,
-            allowRootOption = true,
-            onSelect = { dest ->
-                onMovePage(target.id, dest?.id)
-            },
-            onDismiss = { moveTargetPage = null },
-        )
-    }
+@Composable
+private fun Modifier.sidebarRow(selected: Boolean = false) = this
+    .fillMaxWidth()
+    .padding(horizontal = 10.dp)
+    .clip(RoundedCornerShape(10.dp))
+    .background(if (selected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f) else Color.Transparent)
 
-    errorDetailPage?.let { target ->
-        AlertDialog(
-            onDismissRequest = { errorDetailPage = null },
-            title = { Text("Sync rejected") },
-            text = { Text(target.syncError ?: "Unknown sync error") },
-            confirmButton = {
-                TextButton(onClick = { errorDetailPage = null }) { Text("OK") }
-            },
-        )
+@Composable
+private fun NavRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.sidebarRow(selected).clickable(onClick = onClick).height(42.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, addLabel: String? = null, onAdd: () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 14.dp).height(34.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SectionTitle(title, Modifier.weight(1f))
+        if (addLabel != null) PlusButton(addLabel, onAdd)
+    }
+}
+
+@Composable
+private fun PlusButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SidebarPageRow(
-    page: PageEntity,
-    depth: Int,
-    hasChildren: Boolean,
-    isExpanded: Boolean,
-    isSelected: Boolean,
-    isConflict: Boolean,
-    onToggleExpand: () -> Unit,
-    onClick: () -> Unit,
+private fun WorkspaceRow(
+    workspace: WorkspaceEntity,
+    count: Int?,
+    onToggle: () -> Unit,
     onLongClick: () -> Unit,
+    onAdd: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val bg = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent
+    val haptics = LocalHapticFeedback.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 1.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
+        modifier
+            .sidebarRow()
             .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
+                onClickLabel = if (count == null) "Close workspace" else "Open workspace",
+                onLongClickLabel = "Workspace options",
+                onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
+                onClick = onToggle,
             )
-            .padding(start = (6 + depth * 14).dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+            .height(40.dp)
+            .padding(start = 12.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (hasChildren) {
-            IconButton(
-                onClick = onToggleExpand,
-                modifier = Modifier.size(22.dp),
-            ) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight,
-                    contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+        PageGlyph(workspace.icon ?: "📁", 20.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(workspace.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (count != null) {
+            Text("$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 14.dp))
         } else {
-            Spacer(Modifier.width(22.dp))
+            PlusButton("New page in ${workspace.name}", onAdd)
         }
+    }
+}
 
-        Spacer(Modifier.width(4.dp))
-        if (!page.icon.isNullOrBlank()) {
-            Text(page.icon, style = MaterialTheme.typography.bodyMedium)
-        } else {
-            Icon(
-                Icons.Outlined.Description,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PageRow(
+    page: PageEntity,
+    depth: Int,
+    selected: Boolean,
+    /** null = no sub-pages. */
+    open: Boolean?,
+    onToggle: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier
+            .sidebarRow(selected)
+            .combinedClickable(
+                onLongClickLabel = "Page options",
+                onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
+                onClick = onClick,
             )
-        }
-        Spacer(Modifier.width(8.dp))
-
-        Text(
-            text = page.title.ifBlank { "Untitled" },
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-
-        if (isConflict) {
-            Spacer(Modifier.width(4.dp))
-            ConflictBadge()
+            .height(40.dp)
+            .padding(start = 12.dp + 18.dp * depth, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PageGlyph(page.icon, 19.dp)
+        Spacer(Modifier.width(12.dp))
+        Text(page.title.ifBlank { "Untitled" }, style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (ConflictTitleHelper.isConflictCopy(page.title)) {
+            ConflictBadge(Modifier.padding(horizontal = 6.dp))
         }
         if (!page.syncError.isNullOrBlank()) {
-            Spacer(Modifier.width(4.dp))
-            Icon(
-                Icons.Outlined.ErrorOutline,
-                contentDescription = "Sync error",
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(15.dp),
-            )
+            Icon(Icons.Outlined.ErrorOutline, contentDescription = "Not synced", tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(end = 6.dp).size(16.dp))
         }
-
-        IconButton(
-            onClick = onLongClick,
-            modifier = Modifier.size(24.dp),
-        ) {
-            Icon(
-                Icons.Outlined.MoreHoriz,
-                contentDescription = "Page options",
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (open != null) {
+            val turn by animateFloatAsState(if (open) 90f else 0f, label = "arrow")
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onToggle)
+                    .semantics { contentDescription = if (open) "Hide sub-pages" else "Show sub-pages" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp).rotate(turn),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
+            }
         }
     }
 }
 
 @Composable
-fun SyncStatusFooter(
-    status: SyncStatus,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(8.dp),
-        modifier = modifier,
+private fun EmptyRow(text: String, depth: Int = 0, onClick: () -> Unit) {
+    Row(
+        Modifier.sidebarRow().clickable(onClick = onClick).height(40.dp).padding(start = 12.dp + 18.dp * depth),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            when (status) {
-                is SyncStatus.Syncing -> {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                }
-                is SyncStatus.Synced -> {
-                    Icon(
-                        Icons.Outlined.CloudDone,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                is SyncStatus.Offline -> {
-                    Icon(
-                        Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                is SyncStatus.Error -> {
-                    Icon(
-                        Icons.Outlined.ErrorOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
+        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
 
-            val label = buildString {
-                when (status) {
-                    is SyncStatus.Syncing -> append("Syncing…")
-                    is SyncStatus.Synced -> {
-                        append("Synced")
-                        val rel = TimeUtil.formatRelativeTime(status.lastSyncAt)
-                        if (rel.isNotEmpty()) append(" · $rel")
-                    }
-                    is SyncStatus.Offline -> append("Offline")
-                    is SyncStatus.Error -> append("Error: ${status.message}")
-                }
-                if (status.pendingCount > 0) append(" · ${status.pendingCount} pending")
-                if (status.conflictCount > 0) append(" · ${status.conflictCount} conflict")
-            }
+/** What sync is doing in one line. Changes still waiting and conflicts come before the time. */
+fun syncLabel(status: SyncStatus): String {
+    val parts = mutableListOf<String>()
+    if (status.pendingCount > 0) parts += "${status.pendingCount} to sync"
+    if (status.conflictCount > 0) parts += if (status.conflictCount == 1) "1 conflict" else "${status.conflictCount} conflicts"
+    when (status) {
+        is SyncStatus.Syncing -> parts.add(0, "Syncing…")
+        is SyncStatus.Offline -> parts.add(0, "Offline")
+        is SyncStatus.Error -> return status.message
+        is SyncStatus.Synced -> if (parts.isEmpty()) parts += "Synced " + TimeUtil.formatRelativeTime(status.lastSyncAt)
+    }
+    return parts.joinToString(" · ").trim()
+}
 
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (status is SyncStatus.Error) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+@Composable
+private fun SyncLine(status: SyncStatus, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val dot = when (status) {
+        is SyncStatus.Synced -> Color(0xFF3AA76D)
+        is SyncStatus.Syncing -> MaterialTheme.colorScheme.primary
+        is SyncStatus.Offline -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        is SyncStatus.Error -> MaterialTheme.colorScheme.error
+    }
+    Row(
+        modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Sync now", onClick = onClick).height(40.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(10.dp))
+        Text(syncLabel(status), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -21,6 +21,10 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
@@ -50,6 +54,20 @@ sealed class ApiException(message: String, cause: Throwable? = null) : Exception
         "This server uses http, not https. Without https, your password is only safe on your own network or a VPN such as Tailscale.",
         cause,
     )
+}
+
+/** What to tell someone whose phone got no answer. Tailscale addresses are 100.64.0.0 to 100.127.255.255. */
+internal fun networkErrorMessage(host: String, e: IOException): String {
+    val noAnswer = e is ConnectException || e is SocketTimeoutException || e is NoRouteToHostException || e is UnknownHostException
+    if (!noAnswer) return e.message ?: "Unable to reach server."
+    val parts = host.split('.').map { it.toIntOrNull() }
+    val tailscale = host.endsWith(".ts.net") ||
+        (parts.size == 4 && parts[0] == 100 && (parts[1] ?: 0) in 64..127)
+    return if (tailscale) {
+        "Can't reach your server at $host. Open Tailscale on this phone, check that it's connected with the right account, and try again."
+    } else {
+        "Can't reach the server at $host. Check the address and your connection, and that the server is on."
+    }
 }
 
 class ApiClient(
@@ -265,6 +283,20 @@ class ApiClient(
         return executeAuthenticated("GET", url, body = null) { bodyStr ->
             json.decodeFromString(bodyStr)
         }
+    }
+
+    /** Older versions of a page, newest first, without their text. */
+    suspend fun getRevisions(pageId: String, limit: Int = 200): List<PageRevision> {
+        val url = buildUrlBuilder(sessionAccessor.getBaseUrl(), "api", "v1", "pages", pageId, "revisions")
+            .addQueryParameter("limit", limit.toString())
+            .build()
+        return executeAuthenticated("GET", url, body = null) { json.decodeFromString<PageRevisionsResponse>(it).revisions }
+    }
+
+    /** One version with its text. */
+    suspend fun getRevision(pageId: String, rev: Int): PageRevision {
+        val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "pages", pageId, "revisions", rev.toString())
+        return executeAuthenticated("GET", url, body = null) { json.decodeFromString<PageRevisionResponse>(it).revision }
     }
 
     suspend fun getAiStatus(): AiStatusResponse {
@@ -522,7 +554,7 @@ class ApiClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (cont.isActive) {
                         cont.resumeWithException(
-                            ApiException.NetworkError(e.message ?: "Unable to reach server.", e)
+                            ApiException.NetworkError(networkErrorMessage(call.request().url.host, e), e)
                         )
                     }
                 }

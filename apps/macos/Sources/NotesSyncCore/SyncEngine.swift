@@ -105,14 +105,32 @@ public actor SyncEngine {
     // MARK: Push
 
     private func push(_ report: inout SyncReport) async throws {
+        let dirtyWS = store.dirtyWorkspaces()
         let dirty = store.dirtyPages()
-        guard !dirty.isEmpty else { return }
+        guard !dirtyWS.isEmpty || !dirty.isEmpty else { return }
         let deviceId = store.deviceId
+        if !dirtyWS.isEmpty {
+            var wsIndex = 0
+            while wsIndex < dirtyWS.count {
+                let wsBatch = Array(dirtyWS[wsIndex..<min(wsIndex + Self.pushBatchSize, dirtyWS.count)])
+                wsIndex += Self.pushBatchSize
+                try await pushWorkspaces(wsBatch, deviceId: deviceId, &report)
+            }
+        }
         var index = 0
         while index < dirty.count {
             let batch = Array(dirty[index..<min(index + Self.pushBatchSize, dirty.count)])
             index += Self.pushBatchSize
             try await push(batch: batch, deviceId: deviceId, isolated: false, &report)
+        }
+    }
+
+    private func pushWorkspaces(_ wsBatch: [LocalWorkspace], deviceId: String, _ report: inout SyncReport) async throws {
+        let versions = Dictionary(wsBatch.map { ($0.id, $0.localVersion) }, uniquingKeysWith: { _, b in b })
+        let response = try await api.push(deviceId: deviceId, changes: [], workspaces: wsBatch.map(WorkspacePushChange.init))
+        for res in response.workspaceResults {
+            guard let version = versions[res.id] else { continue }
+            store.applyWorkspacePushResult(res, pushedVersion: version)
         }
     }
 
@@ -151,10 +169,10 @@ public actor SyncEngine {
         var since = store.cursor
         while true {
             let batch = try await api.pull(since: since, limit: Self.pullLimit)
-            store.applyPulled(batch.pages, cursor: batch.cursor)
+            store.applyPulled(batch.pages, workspaces: batch.workspaces, cursor: batch.cursor)
             report.pulled += batch.pages.count
             let next = max(batch.cursor, since)
-            if !batch.hasMore || (batch.pages.isEmpty && next == since) { break }
+            if !batch.hasMore || (batch.pages.isEmpty && batch.workspaces.isEmpty && next == since) { break }
             since = next
         }
     }

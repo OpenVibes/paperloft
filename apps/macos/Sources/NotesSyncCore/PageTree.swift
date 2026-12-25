@@ -1,9 +1,11 @@
 import Foundation
 
-/// A read-only snapshot of the page hierarchy: what the sidebar, breadcrumbs, Favorites and Trash show.
-/// Pages whose parent is unknown locally are treated as top level.
+/// A read-only snapshot of the page hierarchy and workspaces: what the sidebar, breadcrumbs, Favorites and Trash show.
+/// Pages whose parent is unknown locally are treated as top level; pages whose workspace is missing/purged fall back to Open.
 public struct PageTree: Sendable {
     public let pages: [String: LocalPage]
+    public let workspaces: [LocalWorkspace]
+    private let workspaceByID: [String: LocalWorkspace]
     private let kids: [String: [String]]
     private let rootIDs: [String]
     private let hiddenIDs: Set<String>
@@ -14,10 +16,22 @@ public struct PageTree: Sendable {
         return a.page.id < b.page.id
     }
 
-    public init(_ all: [LocalPage]) {
+    public static func workspaceOrder(_ a: LocalWorkspace, _ b: LocalWorkspace) -> Bool {
+        if a.workspace.sortOrder != b.workspace.sortOrder { return a.workspace.sortOrder < b.workspace.sortOrder }
+        if a.workspace.createdAt != b.workspace.createdAt { return a.workspace.createdAt < b.workspace.createdAt }
+        return a.workspace.id < b.workspace.id
+    }
+
+    public init(_ all: [LocalPage], workspaces: [LocalWorkspace] = []) {
         var byID: [String: LocalPage] = [:]
         for p in all { byID[p.id] = p }
         pages = byID
+
+        let liveWS = workspaces.filter { !$0.workspace.purged }.sorted(by: PageTree.workspaceOrder)
+        self.workspaces = liveWS
+        var wsMap: [String: LocalWorkspace] = [:]
+        for w in liveWS { wsMap[w.id] = w }
+        workspaceByID = wsMap
 
         // Group (live and trashed alike) by effective parent.
         var groups: [String: [LocalPage]] = [:]
@@ -41,11 +55,37 @@ public struct PageTree: Sendable {
     }
 
     public func page(_ id: String) -> LocalPage? { pages[id] }
+    public func workspace(_ id: String) -> LocalWorkspace? { workspaceByID[id] }
+
+    /// The workspace a page effectively lives in (inherited from its root ancestor; nil = Open).
+    public func effectiveWorkspaceId(of id: String) -> String? {
+        guard let p = pages[id] else { return nil }
+        let root = ancestors(of: id).first ?? p
+        guard let wsID = root.page.workspaceId, workspaceByID[wsID] != nil else { return nil }
+        return wsID
+    }
 
     /// Not in the Trash, directly or through an ancestor.
     public func isLive(_ id: String) -> Bool { pages[id] != nil && !hiddenIDs.contains(id) }
 
     public func roots() -> [LocalPage] { rootIDs.compactMap { pages[$0] }.filter { isLive($0.id) } }
+
+    public func roots(inWorkspace workspaceId: String?) -> [LocalPage] {
+        roots().filter { root in
+            guard let wsID = root.page.workspaceId, workspaceByID[wsID] != nil else { return workspaceId == nil }
+            return wsID == workspaceId
+        }
+    }
+
+    public func pageCount(inWorkspace workspaceId: String?) -> Int {
+        var count = 0
+        func visit(_ p: LocalPage) {
+            count += 1
+            for c in children(of: p.id) { visit(c) }
+        }
+        for r in roots(inWorkspace: workspaceId) { visit(r) }
+        return count
+    }
 
     public func children(of id: String) -> [LocalPage] {
         (kids[id] ?? []).compactMap { pages[$0] }.filter { isLive($0.id) }
@@ -101,6 +141,17 @@ public struct PageTree: Sendable {
             if expanded.contains(p.id) { for k in kids { visit(k, depth: depth + 1) } }
         }
         for r in roots() { visit(r, depth: 0) }
+        return rows
+    }
+
+    public func outline(inWorkspace workspaceId: String?, expanded: Set<String>) -> [(page: LocalPage, depth: Int, hasChildren: Bool)] {
+        var rows: [(LocalPage, Int, Bool)] = []
+        func visit(_ p: LocalPage, depth: Int) {
+            let kids = children(of: p.id)
+            rows.append((p, depth, !kids.isEmpty))
+            if expanded.contains(p.id) { for k in kids { visit(k, depth: depth + 1) } }
+        }
+        for r in roots(inWorkspace: workspaceId) { visit(r, depth: 0) }
         return rows
     }
 }

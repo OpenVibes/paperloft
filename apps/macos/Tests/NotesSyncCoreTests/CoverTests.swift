@@ -2,6 +2,21 @@ import XCTest
 @testable import NotesSyncCore
 
 final class CoverTests: XCTestCase {
+    /// Every artwork cover has its two pictures, and artwork never mixes with the plain fills.
+    func testArtworkCovers() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../brand/covers")
+        let art = CoverPreset.all.filter { $0.artwork != nil }
+        XCTAssertEqual(CoverPreset.Section.allCases.map { CoverPreset.artwork($0).count }, [6, 6, 6])
+        for p in art {
+            for f in ["\(p.name).webp", "\(p.name)-thumb.webp"] {
+                XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent(f).path), f)
+            }
+        }
+        XCTAssertEqual(CoverPreset.solids.count, 9)
+        XCTAssertEqual(CoverPreset.gradients.count, 8)
+        XCTAssertEqual(Set(CoverPreset.all.map(\.name)).count, CoverPreset.all.count)
+    }
+
     func testParsesEveryKind() {
         XCTAssertEqual(Cover("preset:dusk")?.source, .preset("dusk"))
         XCTAssertEqual(Cover("preset:dusk")?.preset?.name, "dusk")
@@ -18,15 +33,18 @@ final class CoverTests: XCTestCase {
 
     func testRawRoundTripsAndClamps() {
         XCTAssertEqual(Cover(source: .preset("sea")).raw, "preset:sea")
+        XCTAssertEqual(Cover("preset:saturn")?.preset?.artwork?.section, .space)
         XCTAssertEqual(Cover(source: .file("abc"), y: 50).raw, "nsfile://abc")
         XCTAssertEqual(Cover(source: .url("https://x.org/p.png"), y: 12.4).raw, "https://x.org/p.png#y=12")
         XCTAssertEqual(Cover(source: .url("https://x.org/p.png"), y: 140).y, 100)
         for raw in ["preset:loft", "https://x.org/p.png#y=80"] { XCTAssertEqual(Cover(raw)?.raw, raw) }
     }
 
-    func testPresetsAreUniqueAndSuggestionIsAGradient() {
+    func testPresetsAreUniqueAndANewCoverIsGeometric() {
         XCTAssertEqual(Set(CoverPreset.all.map(\.name)).count, CoverPreset.all.count)
-        XCTAssertTrue(CoverPreset.suggested(for: Page.newID()).isGradient)
+        let picks = (0..<300).map { _ in CoverPreset.random() }
+        XCTAssertTrue(picks.allSatisfy { $0.artwork?.section == .geometric })
+        XCTAssertEqual(Set(picks.map(\.name)).count, 6)
     }
 
     func testPageCoverOnTheWire() throws {

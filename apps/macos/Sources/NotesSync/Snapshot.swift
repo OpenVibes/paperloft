@@ -87,7 +87,10 @@ enum Snapshot {
             } else if let target {
                 model.open(target.id)
             }
-            if scene.hasPrefix("cover"), let target {
+            if scene == "cover-picker", let target {
+                model.setCover(target.id, "preset:harbour")
+                model.coverPickerFor = target.id
+            } else if scene.hasPrefix("cover"), let target {
                 if scene == "cover-photo" || scene == "cover-hover" {
                     let id = "0f0f0f0f-1111-4222-8333-444455556666"
                     await FileCache.shared.store(demoPhoto(), id: id)
@@ -119,6 +122,7 @@ enum Snapshot {
                 model.ai.relatedState = .loaded
             }
             if scene == "switcher" { model.showQuickSwitcher = true }
+            if scene == "history" { model.historyPageID = target?.id }
             if scene == "settings" || scene == "settings-ai" {
                 // Settings lives in its own scene; show the same view in a plain window to photograph it.
                 let host = NSHostingController(rootView: SettingsView().environment(model).tint(Theme.accent))
@@ -162,6 +166,14 @@ enum Snapshot {
                 NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
                 try? await Task.sleep(for: .milliseconds(600))
             }
+            if scene == "cover-picker" {
+                model.coverPickerFor = target?.id
+                try? await Task.sleep(for: .milliseconds(900))
+                if let pop = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("Popover") }) { capture(pop) }
+                NSApp.terminate(nil)
+                return
+            }
+            if scene == "history", let sheet = window.sheets.first { capture(sheet); NSApp.terminate(nil); return }
             capture(window)
             if let sheet = window.sheets.first, let view = sheet.contentView, let path, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: rep)
@@ -190,7 +202,7 @@ enum Snapshot {
         // The window as the window server shows it (PDFKit draws outside of the normal view drawing). An app may
         // always take pictures of its own windows; Swift no longer offers the call, so it is looked up.
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        if scene.hasPrefix("pdf"), let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+        if scene.hasPrefix("pdf") || scene == "history" || scene == "cover-picker", let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
            let img = unsafeBitCast(f, to: Capture.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue(),
            let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: path!))
@@ -278,7 +290,20 @@ enum Snapshot {
         """
         let p = Page(id: id, title: "Getting started", icon: "👋", content: content, sortOrder: 1, isFavorite: true, createdAt: now, updatedAt: now, rev: 1, seq: 1)
         store.applyPulled([p], cursor: 20)
-        store.setValue(id, for: "last_page")
+        if scene == "workspaces" {
+            let wsProduct = Workspace(id: Page.newID(), name: "Product", icon: "🚀", sortOrder: 1024, createdAt: now, updatedAt: now, rev: 1, seq: 21)
+            let wsResearch = Workspace(id: Page.newID(), name: "Research", icon: "🔬", sortOrder: 2048, createdAt: now, updatedAt: now, rev: 1, seq: 22)
+            let wsLife = Workspace(id: Page.newID(), name: "Life", icon: "🌿", sortOrder: 3072, createdAt: now, updatedAt: now, rev: 1, seq: 23)
+            let wp1 = Page(id: Page.newID(), workspaceId: wsProduct.id, title: "Paperloft 0.5", icon: "🗂️", content: "# Paperloft 0.5\n\nWorkspaces and sleek sidebar.\n", sortOrder: 1024, isFavorite: true, createdAt: now, updatedAt: now, rev: 1, seq: 24)
+            let wp2 = Page(id: Page.newID(), parentId: wp1.id, workspaceId: wsProduct.id, title: "Sidebar polish", icon: "✨", content: "- Icons for each workspace\n- Personal section\n", sortOrder: 1024, createdAt: now, updatedAt: now, rev: 1, seq: 25)
+            let wp3 = Page(id: Page.newID(), workspaceId: wsProduct.id, title: "Launch checklist", icon: "✅", content: "- [x] Server migration\n- [ ] Release\n", sortOrder: 2048, createdAt: now, updatedAt: now, rev: 1, seq: 26)
+            let wr1 = Page(id: Page.newID(), workspaceId: wsResearch.id, title: "Reading notes", icon: "📑", content: "Paper notes.\n", sortOrder: 1024, createdAt: now, updatedAt: now, rev: 1, seq: 27)
+            let wl1 = Page(id: Page.newID(), workspaceId: wsLife.id, title: "Weekend trips", icon: "⛰️", content: "Mountain trails.\n", sortOrder: 1024, createdAt: now, updatedAt: now, rev: 1, seq: 28)
+            store.applyPulled([wp1, wp2, wp3, wr1, wl1], workspaces: [wsProduct, wsResearch, wsLife], cursor: 30)
+            store.setValue(wp1.id, for: "last_page")
+        } else {
+            store.setValue(id, for: "last_page")
+        }
         store.username = "alice"
         store.serverURL = "http://my-server:8800"
         // One page waiting to sync, so the sidebar shows a pending count.

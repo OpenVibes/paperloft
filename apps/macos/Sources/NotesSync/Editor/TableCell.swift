@@ -458,7 +458,6 @@ final class TableCellNSTextView: BlockNSTextView {
 
     static func makeCell() -> TableCellNSTextView {
         let tv = withTextContainer { TableCellNSTextView(frame: NSRect(x: 0, y: 0, width: 120, height: 32), textContainer: $0) }
-        tv.allowsUndo = false
         tv.textContainerInset = NSSize(width: TableBlockView.cellPadH, height: TableBlockView.cellPadV)
         return tv
     }
@@ -473,21 +472,6 @@ final class TableCellNSTextView: BlockNSTextView {
         // Showing or hiding the Markdown marks around the caret can change where the text wraps.
         controller?.grid?.liveCellChanged(self)
     }
-
-    // MARK: Undo
-
-    // Undo is the editor's: one step per cell (`EditorModel.userChangedCell`). Typing is recorded by
-    // NSTextView even with `allowsUndo` off, so it gets an undo manager that remembers nothing.
-    private let noUndo: UndoManager = {
-        let u = UndoManager()
-        u.disableUndoRegistration()
-        return u
-    }()
-
-    override var undoManager: UndoManager? { noUndo }
-
-    @objc func undo(_ sender: Any?) { editor?.undoManager.undo() }
-    @objc func redo(_ sender: Any?) { editor?.undoManager.redo() }
 
     // MARK: Focus
 
@@ -619,8 +603,6 @@ final class TableCellNSTextView: BlockNSTextView {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(undo(_:)) { return editor?.undoManager.canUndo == true }
-        if item.action == #selector(redo(_:)) { return editor?.undoManager.canRedo == true }
         if controller?.range != nil, let a = item.action,
            [#selector(copy(_:)), #selector(cut(_:)), #selector(delete(_:))].contains(a) { return a == #selector(copy(_:)) || isEditable }
         return super.validateUserInterfaceItem(item)

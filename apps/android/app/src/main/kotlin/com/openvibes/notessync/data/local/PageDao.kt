@@ -16,7 +16,7 @@ interface PageDao {
      */
     @Query(
         "SELECT id, parent_id, title, icon, substr(content, 1, 600) AS content, sort_order, is_favorite, " +
-            "created_at, updated_at, deleted_at, purged, rev, seq, base_rev, dirty, local_version, sync_error, cover " +
+            "created_at, updated_at, deleted_at, purged, rev, seq, base_rev, dirty, local_version, sync_error, cover, workspace_id " +
             "FROM pages WHERE purged = 0"
     )
     fun observeAllNonPurged(): Flow<List<PageEntity>>

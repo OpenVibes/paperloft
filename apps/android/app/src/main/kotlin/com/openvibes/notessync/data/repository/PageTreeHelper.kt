@@ -15,6 +15,7 @@ data class PageTreeNode(
 )
 
 object PageTreeHelper {
+    private val CELL_BOX = Regex("""^\[[ xX]]\s*""")
     val PAGE_ORDER_COMPARATOR: Comparator<PageEntity> =
         compareBy<PageEntity>({ it.sortOrder }, { it.createdAt }, { it.id })
 
@@ -83,6 +84,50 @@ object PageTreeHelper {
         return roots.map { buildNode(it, 0) }
     }
 
+    fun effectiveWorkspaceId(
+        pageId: String,
+        pagesById: Map<String, PageEntity>,
+        liveWorkspaceIds: Set<String>,
+    ): String? {
+        var current = pagesById[pageId] ?: return null
+        val seen = HashSet<String>()
+        while (true) {
+            if (!seen.add(current.id)) break
+            val pid = current.parentId
+            val parent = if (pid != null) pagesById[pid] else null
+            if (parent == null) break
+            current = parent
+        }
+        val wsId = current.workspaceId ?: return null
+        return if (wsId in liveWorkspaceIds) wsId else null
+    }
+
+    fun buildTreeForWorkspace(
+        activePages: List<PageEntity>,
+        workspaceId: String?,
+        liveWorkspaceIds: Set<String>,
+    ): List<PageTreeNode> {
+        val allRoots = buildTree(activePages)
+        return allRoots.filter { node ->
+            val ws = node.page.workspaceId
+            if (workspaceId == null) {
+                ws == null || ws !in liveWorkspaceIds
+            } else {
+                ws == workspaceId && ws in liveWorkspaceIds
+            }
+        }
+    }
+
+    fun countPagesInWorkspace(
+        activePages: List<PageEntity>,
+        workspaceId: String?,
+        liveWorkspaceIds: Set<String>,
+    ): Int {
+        val roots = buildTreeForWorkspace(activePages, workspaceId, liveWorkspaceIds)
+        fun countNode(n: PageTreeNode): Int = 1 + n.children.sumOf(::countNode)
+        return roots.sumOf(::countNode)
+    }
+
     fun collectSubtreeIds(allPages: List<PageEntity>, rootId: String): Set<String> {
         val childrenByParent = allPages.groupBy { it.parentId }
         val result = LinkedHashSet<String>()
@@ -146,7 +191,7 @@ object PageTreeHelper {
                 t.contains("---") && t.replace("|", "").replace("-", "").replace(":", "").isBlank()
             }
             .flatMap { line ->
-                line.split('|').map { stripInlineMarkdown(it.trim()) }.filter { it.isNotEmpty() }
+                line.split('|').map { stripInlineMarkdown(it.trim().replace(CELL_BOX, "")) }.filter { it.isNotEmpty() }
             }
             .joinToString(" ")
     }

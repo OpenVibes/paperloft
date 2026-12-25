@@ -49,13 +49,16 @@ AI agents      MCP over Streamable HTTP      ┘                            + Ol
 
 ### 2.1 Page
 
-The only synced entity. A page is a note; pages nest through `parent_id` (a page with children is
-also a normal page with its own content, like Notion).
+Pages are notes; they nest through `parent_id` (a page with children is also a normal page with its
+own content, like Notion) and can optionally belong to a Workspace via `workspace_id` (since 0.5.0).
+A page with `workspace_id: null` (or a sub-page whose root ancestor has `workspace_id: null`) lives in
+**Open**.
 
 ```json
 {
   "id": "4f0c2a8e-8a39-4a8e-9a7e-0f6d1c2b3a4d",
   "parent_id": null,
+  "workspace_id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
   "title": "Project ideas",
   "icon": "💡",
   "cover": "preset:dusk",
@@ -75,6 +78,7 @@ also a normal page with its own content, like Notion).
 |---|---|---|
 | `id` | uuid | client-generated, immutable |
 | `parent_id` | uuid \| null | null = top level. Must not create a cycle (server rejects with `invalid_request`). |
+| `workspace_id` | uuid \| null | null = **Personal** (not in any workspace). Sub-pages inherit their root ancestor's effective `workspace_id`. Deleting a workspace moves its pages back to Personal (`null`); referencing a missing/purged workspace on push coerces to `null`. |
 | `title` | string | may be empty (apps show "Untitled") |
 | `icon` | string \| null | one emoji, or null |
 | `cover` | string \| null | the banner across the top of the page (since 0.3.0), see below |
@@ -86,20 +90,29 @@ also a normal page with its own content, like Notion).
 | `deleted_at` | timestamp \| null | non-null = in Trash. Trashing a page trashes its subtree in the UI (children keep their own `deleted_at` null but are hidden because an ancestor is trashed). Restoring clears it. |
 | `purged` | bool | true = permanently deleted tombstone (title/content emptied). Clients delete it locally. Never un-purged. |
 | `rev` | int | server revision of this page, starts at 1, +1 for every accepted change. `0` on the client means "never synced". |
-| `seq` | int | server-global change sequence number of the latest change to this page. Only the server sets it; clients store the highest one they have seen as their sync cursor. |
+| `seq` | int | server-global change sequence number of the latest change to this page or workspace. Only the server sets it; clients store the highest one they have seen as their sync cursor. |
+
+Compatibility: a pushed change **without** a `workspace_id` key (apps before 0.5.0) keeps the server's
+`workspace_id`. Apps upgrading to 0.5.0 reset their pull cursor once to receive all workspaces and
+`workspace_id` assignments.
 
 **Covers.** `cover` is one of
 - `preset:<name>`: a built-in fill. Colours: `gray` #E4E3E0, `brown` #EADBD1, `orange` #F8DCC4,
   `yellow` #FBEBB8, `green` #D5EAD6, `blue` #D2E3F1, `purple` #E3D9F0, `pink` #F4DCE6, `red` #F6D6D2.
   Gradients (top-left to bottom-right): `loft` #2A3BD6→#5B7CF5, `highlighter` #FFE14D→#FFB648,
   `dusk` #2A3BD6→#D14D8A, `sea` #0F7C8C→#3B5BDB, `meadow` #2F9E6B→#B8D96A, `ember` #D9482B→#F2A93B,
-  `night` #14182B→#2E3560, `sand` #EFE6D2→#D9C7A3. Apps draw a name they do not know as `gray`.
+  `night` #14182B→#2E3560, `sand` #EFE6D2→#D9C7A3. Artwork (since 0.7.0; `brand/covers/<name>.webp`, 2400 x 900,
+  and `<name>-thumb.webp`, drawn by `brand/make-covers.py`), with the height kept in view when cropped, in percent:
+  geometric `tiles` 50, `ribbons` 50, `facets` 50, `blocks` 50, `overprint` 50, `arches` 50;
+  nature `ridges` 45, `dunes` 46, `pines` 86, `harbour` 50, `valley` 50, `poppies` 54;
+  space `saturn` 50, `eclipse` 50, `earthrise` 43, `nebula` 45, `spiral` 50, `starchart` 50.
+  Apps draw a name they do not know as `gray`.
 - `nsfile://<id>`: an uploaded picture (§6.6).
 - an `http://` or `https://` picture URL.
 
 Any of them may end in `#y=<0-100>`: the part of a picture that shows when it is cropped to the banner
 (0 = top, 50 = middle, the default, 100 = bottom). Max 2048 characters; anything else is rejected with
-`invalid_request`. "Add cover" in the apps picks a gradient from the page id (the same hash on every app).
+`invalid_request`. "Add cover" in every app picks one of the six geometric artworks at random.
 
 Compatibility: a pushed change **without** a `cover` key (apps before 0.3.0) keeps the server's cover;
 `null` or `""` removes it. Apps that add the field pull everything again once (cursor back to 0), because
@@ -109,7 +122,39 @@ The server additionally keeps (not on the wire): owner `user_id`, full revision 
 (`page_revisions`: id, rev, all fields, `device_id`, `source` = `app|mcp|ai|api`, `created_at`),
 and the search index (§6).
 
-### 2.2 User
+### 2.2 Workspace
+
+Since 0.5.0, pages can be grouped into named **Workspaces** with optional emoji icons. Workspaces are
+synced separately from pages using the same global `seq` sequence, so search, AI RAG, Quick Switcher,
+recent pages, and Trash never treat a workspace as a note page.
+
+```json
+{
+  "id": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
+  "name": "Engineering",
+  "icon": "🛠️",
+  "sort_order": 1024.0,
+  "created_at": "2026-12-26T02:00:00.000Z",
+  "updated_at": "2026-12-26T02:05:00.000Z",
+  "purged": false,
+  "rev": 1,
+  "seq": 119
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | client-generated, immutable |
+| `name` | string | max 120 characters |
+| `icon` | string \| null | one emoji (max 64 chars), or null |
+| `sort_order` | number (double) | order in the sidebar, ascending; ties break by `created_at`, then `id` |
+| `created_at` | timestamp | set by the creating client |
+| `updated_at` | timestamp | last edit time |
+| `purged` | bool | true = deleted tombstone. Deleting a workspace clears `workspace_id = null` on all of its pages (moving them back to Personal) without trashing or deleting them. |
+| `rev` | int | server revision, starts at 1 |
+| `seq` | int | drawn from the same global sequence (`page_seq`) as pages |
+
+### 2.3 User
 
 ```json
 { "id": "uuid", "username": "alice", "created_at": "..." }
@@ -283,17 +328,26 @@ Per account: `cursor` = highest `seq` received (start at 0), and a stable `devic
 {
   "device_id": "…",
   "changes": [
-    { "id": "…", "base_rev": 3, "parent_id": null, "title": "…", "icon": null, "cover": null,
+    { "id": "…", "base_rev": 3, "parent_id": null, "workspace_id": null, "title": "…", "icon": null, "cover": null,
       "content": "…", "sort_order": 1024.0, "is_favorite": false,
       "created_at": "…", "updated_at": "…", "deleted_at": null, "purged": false }
+  ],
+  "workspaces": [
+    { "id": "…", "base_rev": 0, "name": "Engineering", "icon": "🛠️",
+      "sort_order": 1024.0, "created_at": "…", "updated_at": "…", "purged": false }
   ]
 }
 ```
-A change always carries the **full current state** of the page (not a diff). Response:
+`workspaces` is optional (defaults to `[]`). The server applies `workspaces` before `changes`, so a
+workspace and a page created offline inside it succeed in the same push. A change always carries the
+**full current state** of the entity (not a diff). Response:
 ```json
 {
   "results": [
     { "id": "…", "status": "applied", "page": { …server state… }, "conflict_copy": null, "error": null }
+  ],
+  "workspace_results": [
+    { "id": "…", "status": "applied", "workspace": { …server state… }, "error": null }
   ],
   "cursor": 130
 }
@@ -322,10 +376,11 @@ A change always carries the **full current state** of the page (not a diff). Res
 
 ### 5.3 `GET /api/v1/sync/pull?since=<seq>&limit=500`
 ```json
-{ "pages": [ { …page… } ], "cursor": 130, "has_more": false }
+{ "pages": [ { …page… } ], "workspaces": [ { …workspace… } ], "cursor": 130, "has_more": false }
 ```
-Returns every page (including trashed pages and tombstones) whose `seq > since`, ordered by `seq`.
-`cursor` is the highest `seq` in this batch (or `since` if empty). Repeat while `has_more`.
+Returns every page (including trashed pages and tombstones) and workspace (including tombstones)
+whose `seq > since`, ordered by `seq` over the shared sequence. `cursor` is the highest `seq`
+covered by this batch (or `since` if empty). Repeat while `has_more`.
 
 ### 5.4 Client algorithm
 1. **Push** all dirty pages (batches of ≤100). For each result: replace the local page with
@@ -358,7 +413,7 @@ After every accepted change, the server (re)indexes the page in the background (
   HNSW index (cosine).
 - Trashed and purged pages are removed from the index (search can include trash on request).
 
-### 6.2 `GET /api/v1/search?q=<text>&mode=hybrid|keyword|semantic&limit=20&include_trash=false`
+### 6.2 `GET /api/v1/search?q=<text>&mode=hybrid|keyword|semantic&limit=20&include_trash=false&workspace_id=<uuid|personal>`
 ```json
 {
   "results": [
@@ -386,9 +441,14 @@ After every accepted change, the server (re)indexes the page in the background (
 
 If Ollama is down: AI endpoints return `503 ai_unavailable`; search falls back to keyword.
 
-### 6.4 Pages REST (used by MCP internally and by scripts)
-- `GET /api/v1/pages?parent_id=<id|root>&include_trash=false` → `{ "pages": [ page without content, plus "child_count" ] }`
+### 6.4 Pages and Workspaces REST (used by MCP internally and by scripts)
+- `GET /api/v1/workspaces` → `{ "workspaces": [ workspace plus "page_count" ] }`
+- `GET /api/v1/pages?parent_id=<id|root>&workspace_id=<id|personal>&include_trash=false` → `{ "pages": [ page without content, plus "child_count" ] }`
 - `GET /api/v1/pages/{id}` → `{ "page": {…} }`
+- `GET /api/v1/pages/{id}/revisions?limit=200` → `{ "revisions": [ { "rev", "title", "icon", "source", "created_at", "chars" } ] }`,
+  newest first; revisions that changed neither title nor content are left out.
+- `GET /api/v1/pages/{id}/revisions/{rev}` → `{ "revision": { …, "content" } }`. An app restores a version by
+  writing its content to the page as a normal edit.
 These are read-only; all writes go through sync push or MCP (both use the same server-side service,
 so every write creates a revision, bumps `seq` and syncs to every device).
 
@@ -420,20 +480,24 @@ all devices. Tools (all IDs are page UUIDs; outputs are concise text/Markdown so
 
 | Tool | Input | Does |
 |---|---|---|
-| `list_pages` | `parent_id?` (omit = top level), `include_trash?` | children with id, icon, title, child count, updated_at |
-| `get_page_tree` | `root_id?`, `max_depth?` (default 3) | indented outline of the hierarchy with ids |
-| `search_notes` | `query`, `mode?` (hybrid), `limit?` (10) | ranked results with page id, title, heading path, snippet |
-| `read_page` | `page_id`, `with_line_numbers?` (false) | title, icon, cover, parent, rev, updated_at, children list, full Markdown content |
-| `create_page` | `title`, `content?`, `parent_id?`, `icon?`, `cover?` | creates; returns id and rev |
+| `list_workspaces` | | lists active workspaces with id, icon, name, page_count, sort_order, rev |
+| `create_workspace` | `name`, `icon?` | creates a workspace; returns id and rev |
+| `update_workspace` | `workspace_id`, `name?`, `icon?` (`""` clears), `after_workspace_id?` | renames, changes icon, or reorders a workspace |
+| `delete_workspace` | `workspace_id` | deletes the workspace and moves all its pages safely to Personal (never deletes pages) |
+| `list_pages` | `parent_id?` (omit = top level), `workspace_id?` (UUID, name, or `"personal"`), `include_trash?` | children with id, icon, title, workspace_id, child count, updated_at |
+| `get_page_tree` | `root_id?`, `workspace_id?` (UUID, name, or `"personal"`), `max_depth?` (default 3) | indented outline of the hierarchy with ids (grouped by workspace + Personal when workspaces exist and no filter is given) |
+| `search_notes` | `query`, `mode?` (hybrid), `limit?` (10), `workspace_id?` | ranked results with page id, title, heading path, snippet |
+| `read_page` | `page_id`, `with_line_numbers?` (false) | title, icon, cover, parent, workspace, rev, updated_at, children list, full Markdown content |
+| `create_page` | `title`, `content?`, `parent_id?`, `workspace_id?`, `icon?`, `cover?` | creates; returns id and rev (sub-pages inherit parent's workspace) |
 | `update_page` | `page_id`, `title?`, `content?`, `icon?`, `cover?` (`""` removes), `is_favorite?`, `expected_rev?` | full replace of the given fields; if `expected_rev` is given and stale → error explaining the current rev |
 | `edit_page` | `page_id`, `edits: [{old_text, new_text}]`, `expected_rev?` | exact find-and-replace edits applied in order; each `old_text` must match exactly once (else nothing is applied and the error says which edit failed and why) |
 | `append_to_page` | `page_id`, `content`, `under_heading?` | appends at the end, or at the end of the named section |
-| `move_page` | `page_id`, `new_parent_id?` (null = top level), `after_page_id?` | moves in the tree / reorders |
+| `move_page` | `page_id`, `new_parent_id?` (null = top level), `workspace_id?` (UUID, name, or `"personal"`), `after_page_id?` | moves between workspaces, out to Personal, into a parent page, and/or reorders |
 | `delete_page` | `page_id`, `permanent?` (false) | moves to Trash (or purges) |
 | `restore_page` | `page_id` | restores from Trash |
-| `list_recent` | `limit?` (10) | recently edited pages |
+| `list_recent` | `limit?` (10), `workspace_id?` | recently edited pages |
 | `find_related` | `page_id`, `limit?` (5) | semantically related pages |
-| `ask_notes` | `question`, `page_id?` | server-side RAG answer with sources (optional helper; the calling AI can also search and read itself) |
+| `ask_notes` | `question`, `page_id?`, `workspace_id?` | server-side RAG answer with sources (optional helper; the calling AI can also search and read itself) |
 | `upload_file` | `filename`, `content_base64`, `page_id?` | stores an image or PDF (§6.6); returns the Markdown to insert, and appends it to `page_id` if given |
 | `import_text` | `file_id?` or `content_base64?`, `page_id?`, `under_heading?` | extracts the text of an image or PDF; returns it, or appends it to the page (under a heading) |
 | `get_note_taste` | | the user's note-taking taste (§4) |

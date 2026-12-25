@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -202,28 +201,39 @@ private fun AnnotatedString.Builder.appendTextWithCitations(
     }
 }
 
+/** A piece of a note as one line, without the Markdown signs. */
+internal fun plainLine(snippet: String): String = snippet
+    .replace(Regex("""\|?\s*:?-{3,}:?\s*\|?"""), " ")
+    .replace(Regex("""(^|\s)([-*+>]|#{1,6}|\d+\.)(?=\s)"""), " ")
+    .replace(Regex("""\[[ xX]]\s|\[![A-Z]+]|\|"""), " ")
+    .replace(Regex("""[*`]|=="""), "")
+    .replace(Regex("""\s+"""), " ")
+    .trim()
+
 @Composable
 fun HighlightedSnippetText(
     snippet: String,
     modifier: Modifier = Modifier,
     style: TextStyle = MaterialTheme.typography.bodyMedium,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val text = remember(snippet) { plainLine(snippet) }
     val annotated = buildAnnotatedString {
         var idx = 0
-        while (idx < snippet.length) {
-            val open = snippet.indexOf("<mark>", idx, ignoreCase = true)
+        while (idx < text.length) {
+            val open = text.indexOf("<mark>", idx, ignoreCase = true)
             if (open == -1) {
-                append(snippet.substring(idx))
+                append(text.substring(idx))
                 break
             }
             if (open > idx) {
-                append(snippet.substring(idx, open))
+                append(text.substring(idx, open))
             }
-            val close = snippet.indexOf("</mark>", open + 6, ignoreCase = true)
+            val close = text.indexOf("</mark>", open + 6, ignoreCase = true)
             if (close == -1) {
-                append(snippet.substring(open + 6))
+                append(text.substring(open + 6))
                 break
             }
             withStyle(
@@ -233,7 +243,7 @@ fun HighlightedSnippetText(
                     fontWeight = FontWeight.SemiBold,
                 )
             ) {
-                append(snippet.substring(open + 6, close))
+                append(text.substring(open + 6, close))
             }
             idx = close + 7
         }
@@ -242,6 +252,8 @@ fun HighlightedSnippetText(
         text = annotated,
         style = style,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
 }
@@ -310,7 +322,7 @@ fun RichMarkdownView(
                         modifier = Modifier.padding(start = (block.depth * 16).dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(checked = block.checked, onCheckedChange = null, modifier = Modifier.size(24.dp))
+                        TodoBox(block.checked, onToggle = null)
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = buildInlineMarkdownAnnotatedString(block.text, onOpenPage, onCitationClick),

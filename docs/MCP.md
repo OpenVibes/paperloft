@@ -113,22 +113,26 @@ All page IDs are lowercase UUID v4 strings.
 
 | Tool | Inputs | Description |
 |---|---|---|
-| `list_pages` | `parent_id?`, `include_trash?` (`false`) | List direct children of `parent_id` (omit/`"root"` for top-level pages) with id, icon, title, child count, and `updated_at`. |
-| `get_page_tree` | `root_id?`, `max_depth?` (`3`) | Return an indented Markdown outline of active pages with IDs. |
-| `search_notes` | `query`, `mode?` (`"hybrid"`), `limit?` (`10`) | Search notes (`hybrid`, `keyword`, or `semantic`), returning page IDs, titles, heading paths, scores, and snippets. |
-| `read_page` | `page_id`, `with_line_numbers?` (`false`) | Read page metadata (`rev`, `parent_id`, `updated_at`), child pages, and full Markdown content. |
-| `create_page` | `title`, `content?` (`""`), `parent_id?`, `icon?`, `cover?` | Create a new page and return its `id` and `rev`. |
+| `list_workspaces` | none | List active workspaces with id, icon, name, page count, sort order, and rev. |
+| `create_workspace` | `name`, `icon?` | Create a new workspace (optional emoji icon) and return its `id` and `rev`. |
+| `update_workspace` | `workspace_id`, `name?`, `icon?`, `after_workspace_id?` | Rename a workspace, change/clear its icon (`""` removes), or reorder it after another workspace. |
+| `delete_workspace` | `workspace_id` | Delete a workspace and move all its pages safely back to Personal (`workspace_id = null`). Never deletes or trashes notes. |
+| `list_pages` | `parent_id?`, `workspace_id?`, `include_trash?` (`false`) | List direct children of `parent_id` (omit/`"root"` for top-level pages). Filter top-level pages by `workspace_id` (UUID, workspace name, or `"personal"`). |
+| `get_page_tree` | `root_id?`, `workspace_id?`, `max_depth?` (`3`) | Return an indented Markdown outline of active pages with IDs. When workspaces exist and no filter is given, groups pages under each workspace plus Personal. |
+| `search_notes` | `query`, `mode?` (`"hybrid"`), `limit?` (`10`), `workspace_id?` | Search notes (`hybrid`, `keyword`, or `semantic`), optionally scoped to a workspace (UUID, name, or `"personal"`). |
+| `read_page` | `page_id`, `with_line_numbers?` (`false`) | Read page metadata (`rev`, `parent_id`, `workspace`, `updated_at`), child pages, and full Markdown content. |
+| `create_page` | `title`, `content?` (`""`), `parent_id?`, `workspace_id?`, `icon?`, `cover?` | Create a new page and return its `id` and `rev`. Sub-pages inherit their parent's workspace. |
 | `update_page` | `page_id`, `title?`, `content?`, `icon?`, `cover?`, `is_favorite?`, `expected_rev?` | Replace specified fields on a page. `cover` is the banner: `preset:<name>`, `nsfile://<id>` (from `upload_file`) or an https picture URL, optionally `#y=<0-100>`; `""` removes it. Pass `expected_rev` to fail fast if a device edited the page since your last read. |
 | `edit_page` | `page_id`, `edits: [{old_text, new_text}]`, `expected_rev?` | Atomically apply ordered exact find-and-replace edits. Each `old_text` must match **exactly once** (otherwise zero edits are applied and an error explains why). |
 | `append_to_page` | `page_id`, `content`, `under_heading?` | Append Markdown to the end of the page or the end of a specific heading section. |
 | `create_table` | `page_id`, `columns`, `rows`, `align?`, `under_heading?`, `intro?` | Add a table (shown as an editable grid in the apps) at the end of the page or a section. Cells are inline Markdown, one line each; a body cell starting with `[ ]` or `[x]` is a checkbox the apps let the user tick. |
 | `update_table` | `page_id`, `table_number?`, `columns?`, `rows?`, `append_rows?`, `set_cells?`, `align?`, `delete?` | Change the n-th table on a page: replace header or rows, add rows, set single cells (`{row, column, text}`, row 0 = header, column by number or name), realign, or delete it. |
-| `move_page` | `page_id`, `new_parent_id?` (`null`), `after_page_id?` | Reparent (omit/`null` for top level) and/or reorder a page right after a sibling. Rejects cycles. |
+| `move_page` | `page_id`, `new_parent_id?` (`null`), `workspace_id?`, `after_page_id?` | Move a page between workspaces, out to Personal (`workspace_id="personal"`), into a parent page, and/or reorder right after a sibling. Rejects cycles. |
 | `delete_page` | `page_id`, `permanent?` (`false`) | Move a page to Trash, or permanently purge the page and its subtree when `permanent=true`. |
 | `restore_page` | `page_id` | Restore a trashed page from Trash. |
-| `list_recent` | `limit?` (`10`) | List the most recently updated active pages. |
+| `list_recent` | `limit?` (`10`), `workspace_id?` | List the most recently updated active pages, optionally scoped to a workspace or `"personal"`. |
 | `find_related` | `page_id`, `limit?` (`5`) | Find semantically similar pages using pgvector embeddings. |
-| `ask_notes` | `question`, `page_id?` | Server-side RAG answer grounded in your notes (or scoped to `page_id`'s subtree) with `[n]` citations. |
+| `ask_notes` | `question`, `page_id?`, `workspace_id?` | Server-side RAG answer grounded in your notes (scoped to `page_id`'s subtree or `workspace_id`) with `[n]` citations. |
 | `upload_file` | `filename`, `content_base64`, `page_id?` | Upload an image or PDF (max 25 MB). Returns the `nsfile://` Markdown to insert; with `page_id`, also appends it to that page. |
 | `import_text` | `file_id?` \| `content_base64?`, `page_id?`, `under_heading?` | Extract the text of an image or PDF (PDF text layer, OCR for scans and images). Returns the text, or appends it to `page_id`. |
 | `get_note_taste` | none | Read the user's note-taking taste (structure, formatting, tone, thought process). Read it before writing notes. |

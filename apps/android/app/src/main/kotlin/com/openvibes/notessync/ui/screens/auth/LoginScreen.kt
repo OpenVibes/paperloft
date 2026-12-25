@@ -3,7 +3,6 @@ package com.openvibes.notessync.ui.screens.auth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,11 +28,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.openvibes.notessync.ui.components.AppMark
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,13 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import com.openvibes.notessync.R
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.foundation.background
-import androidx.compose.foundation.Image
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -79,44 +70,10 @@ fun LoginScreen(
                     .padding(horizontal = 24.dp, vertical = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Color(0xFFFCD344))
-                            .scale(1.45f),
-                    )
-                    Column {
-                        Text("Paperloft", style = MaterialTheme.typography.headlineSmall)
-                        Text(
-                            "Your notes, under your own roof.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = !state.isRegisterMode,
-                        onClick = { viewModel.onModeChange(false) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    ) {
-                        Text("Sign in")
-                    }
-                    SegmentedButton(
-                        selected = state.isRegisterMode,
-                        onClick = { viewModel.onModeChange(true) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    ) {
-                        Text("Create account")
-                    }
+                AppMark(64.dp)
+                Column(Modifier.padding(top = 4.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Paperloft", style = MaterialTheme.typography.headlineLarge)
+                    Text("Your notes, under your own roof.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 OutlinedTextField(
@@ -125,6 +82,7 @@ fun LoginScreen(
                     label = { Text("Server URL") },
                     placeholder = { Text("http://your-server:8800") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
                         imeAction = ImeAction.Next,
@@ -137,6 +95,7 @@ fun LoginScreen(
                     onValueChange = viewModel::onUsernameChange,
                     label = { Text("Username") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Ascii,
                         imeAction = ImeAction.Next,
@@ -149,6 +108,7 @@ fun LoginScreen(
                     onValueChange = viewModel::onPasswordChange,
                     label = { Text("Password") },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showPassword = !showPassword }) {
@@ -198,8 +158,8 @@ fun LoginScreen(
                     enabled = !state.isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(10.dp),
+                        .height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
                 ) {
                     if (state.isLoading) {
                         CircularProgressIndicator(
@@ -210,6 +170,9 @@ fun LoginScreen(
                     } else {
                         Text(if (state.isRegisterMode) "Create account" else "Sign in")
                     }
+                }
+                TextButton(onClick = { viewModel.onModeChange(!state.isRegisterMode) }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (state.isRegisterMode) "I already have an account" else "New server? Create an account")
                 }
             }
         }

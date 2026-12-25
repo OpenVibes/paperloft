@@ -207,6 +207,72 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(tree.outline(expanded: []).map { "\($0.depth):\($0.page.title):\($0.hasChildren)" }, ["0:Zed:true", "0:Alpha:false"])
         XCTAssertEqual(tree.outline(expanded: [a.id]).map(\.page.title), ["Zed", "Kid", "Alpha"])
     }
+
+    func testWorkspacesMoveAndSafeDelete() throws {
+        let s = try makeStore()
+        let wsA = s.createWorkspace(name: "Engineering", icon: "🛠️")
+        let wsB = s.createWorkspace(name: "Personal", icon: "🌿")
+        let openPage = s.createPage(title: "Loose")
+        let wsRoot = s.createPage(workspaceId: wsA.id, title: "Spec")
+        let wsChild = s.createPage(parentId: wsRoot.id, title: "Details")
+
+        XCTAssertEqual(wsChild.page.workspaceId, wsA.id)
+        var tree = PageTree(s.allPages(), workspaces: s.liveWorkspaces())
+        XCTAssertEqual(tree.pageCount(inWorkspace: wsA.id), 2)
+        XCTAssertEqual(tree.pageCount(inWorkspace: wsB.id), 0)
+        XCTAssertEqual(tree.pageCount(inWorkspace: nil), 1)
+
+        // Move openPage -> wsA -> wsB -> Open
+        XCTAssertTrue(s.move(id: openPage.id, toParent: nil, workspaceId: wsA.id))
+        XCTAssertEqual(s.page(id: openPage.id)?.page.workspaceId, wsA.id)
+        XCTAssertTrue(s.move(id: openPage.id, toParent: nil, workspaceId: wsB.id))
+        XCTAssertEqual(s.page(id: openPage.id)?.page.workspaceId, wsB.id)
+        XCTAssertTrue(s.move(id: openPage.id, toParent: nil, workspaceId: nil))
+        XCTAssertNil(s.page(id: openPage.id)?.page.workspaceId)
+
+        // Reorder workspaces
+        XCTAssertTrue(s.moveWorkspace(id: wsB.id, before: wsA.id))
+        XCTAssertEqual(s.liveWorkspaces().map(\.workspace.name), ["Personal", "Engineering"])
+
+        // Delete wsA -> pages move safely back to Open
+        s.deleteWorkspace(id: wsA.id)
+        tree = PageTree(s.allPages(), workspaces: s.liveWorkspaces())
+        XCTAssertEqual(tree.workspaces.map(\.workspace.name), ["Personal"])
+        XCTAssertNil(s.page(id: wsRoot.id)?.page.workspaceId)
+        XCTAssertTrue(tree.isLive(wsRoot.id) && tree.isLive(wsChild.id))
+        XCTAssertEqual(tree.pageCount(inWorkspace: nil), 3)
+    }
+
+    func testSchemaV2MigratesToV3() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ns-mig-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let path = dir.appendingPathComponent("notes.sqlite").path
+        do {
+            let db = try SQLiteDB(path: path)
+            try db.exec("""
+                CREATE TABLE pages (
+                    n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, parent_id TEXT, title TEXT NOT NULL DEFAULT '',
+                    icon TEXT, content TEXT NOT NULL DEFAULT '', cover TEXT, sort_order REAL NOT NULL DEFAULT 0,
+                    is_favorite INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                    deleted_at INTEGER, purged INTEGER NOT NULL DEFAULT 0, rev INTEGER NOT NULL DEFAULT 0,
+                    seq INTEGER NOT NULL DEFAULT 0, base_rev INTEGER NOT NULL DEFAULT 0, dirty INTEGER NOT NULL DEFAULT 0,
+                    local_version INTEGER NOT NULL DEFAULT 0, sync_error TEXT
+                );
+                CREATE VIRTUAL TABLE pages_fts USING fts5(title, content, content='pages', content_rowid='n');
+                CREATE TABLE kv (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+                INSERT INTO kv (key, value) VALUES ('cursor', '42');
+                INSERT INTO pages (id, title, content, created_at, updated_at, rev, seq) VALUES ('p1', 'Keep me', 'hello', 1000, 1000, 1, 1);
+                PRAGMA user_version = 2;
+                """)
+        }
+        let s = try LocalStore(path: path)
+        XCTAssertEqual(s.cursor, 0, "migration resets cursor so workspaces and workspace_ids are pulled")
+        XCTAssertEqual(s.page(id: "p1")?.page.title, "Keep me")
+        XCTAssertNil(s.page(id: "p1")?.page.workspaceId)
+        _ = s.createWorkspace(name: "Fresh", icon: "✨")
+        XCTAssertEqual(s.liveWorkspaces().count, 1)
+    }
 }
 
 final class Box<T>: @unchecked Sendable {

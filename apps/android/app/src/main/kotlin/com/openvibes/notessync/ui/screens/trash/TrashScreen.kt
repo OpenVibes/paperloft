@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,6 +30,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import com.openvibes.notessync.ui.components.PageTile
+import com.openvibes.notessync.ui.components.QuietNote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,8 +49,6 @@ import com.openvibes.notessync.util.TimeUtil
 @Composable
 fun TrashScreen(
     trashedPages: List<PageEntity>,
-    showDrawerButton: Boolean,
-    onOpenDrawer: () -> Unit,
     onNavigateBack: () -> Unit,
     onRestore: (String) -> Unit,
     onPurge: (String) -> Unit,
@@ -63,14 +62,8 @@ fun TrashScreen(
             TopAppBar(
                 title = { Text("Trash") },
                 navigationIcon = {
-                    if (showDrawerButton) {
-                        IconButton(onClick = onOpenDrawer) {
-                            Icon(Icons.Outlined.Menu, contentDescription = "Menu")
-                        }
-                    } else {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                        }
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
@@ -90,23 +83,7 @@ fun TrashScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        Icons.Outlined.DeleteOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(36.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text("Trash is empty", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Deleted pages appear here so you can restore or purge them.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                QuietNote("Trash is empty", "Pages you delete wait here until you empty it.", icon = Icons.Outlined.DeleteOutline)
             }
         } else {
             LazyColumn(
@@ -117,26 +94,10 @@ fun TrashScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(trashedPages, key = { it.id }) { page ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (!page.icon.isNullOrBlank()) {
-                                Text(page.icon)
-                            } else {
-                                Icon(
-                                    Icons.Outlined.Description,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                            PageTile(page.icon)
+                            Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = page.title.ifBlank { "Untitled" },
@@ -155,14 +116,14 @@ fun TrashScreen(
                                 Icon(
                                     Icons.Outlined.RestoreFromTrash,
                                     contentDescription = "Restore",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                             IconButton(onClick = { confirmPurgeTarget = page }) {
                                 Icon(
                                     Icons.Outlined.DeleteForever,
                                     contentDescription = "Delete forever",
-                                    tint = MaterialTheme.colorScheme.error,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }

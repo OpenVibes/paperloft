@@ -6,12 +6,11 @@ import NotesSyncCore
 
 extension AppModel {
     func setCover(_ id: String, _ cover: String?) {
-        store.setCover(id: id, cover)
-        coordinator?.noteLocalEdit()
+        undoable("Change Cover", page: id) { store.setCover(id: id, cover) }
     }
 
-    /// "Add cover": a gradient picked from the page id.
-    func addCover(_ id: String) { setCover(id, Cover(source: .preset(CoverPreset.suggested(for: id).name)).raw) }
+    /// "Add cover": one of the geometric pictures, at random.
+    func addCover(_ id: String) { setCover(id, Cover(source: .preset(CoverPreset.random().name)).raw) }
 
     /// "Upload" in the cover picker: pick one picture, upload it, make it the cover.
     func chooseCoverPicture(for pageID: String) {
@@ -51,6 +50,37 @@ extension Color {
     init(rgb: UInt32) {
         self.init(.sRGB, red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255,
                   blue: Double(rgb & 0xFF) / 255, opacity: 1)
+    }
+}
+
+/// The artwork covers in the app's Resources (brand/covers while developing).
+@MainActor
+enum CoverArt {
+    private static let memory: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 40
+        return c
+    }()
+
+    private static let folder: URL? = {
+        let fm = FileManager.default
+        if let u = Bundle.main.resourceURL?.appendingPathComponent("Covers"), fm.fileExists(atPath: u.path) { return u }
+        var dir = Bundle.main.bundleURL
+        for _ in 0..<8 {
+            let u = dir.appendingPathComponent("brand/covers")
+            if fm.fileExists(atPath: u.path) { return u }
+            dir.deleteLastPathComponent()
+        }
+        return nil
+    }()
+
+    static func image(_ preset: CoverPreset, thumbnail: Bool = false) -> NSImage? {
+        guard preset.artwork != nil else { return nil }
+        let file = preset.name + (thumbnail ? "-thumb" : "") + ".webp"
+        if let hit = memory.object(forKey: file as NSString) { return hit }
+        guard let folder, let img = NSImage(contentsOf: folder.appendingPathComponent(file)) else { return nil }
+        memory.setObject(img, forKey: file as NSString)
+        return img
     }
 }
 
@@ -151,16 +181,15 @@ struct CoverBanner: View {
     private func fill(size: CGSize) -> some View {
         switch cover.source {
         case .preset:
-            Rectangle().fill((cover.preset ?? CoverPreset.named("gray")).gradient)
+            let preset = cover.preset ?? CoverPreset.named("gray")
+            if let art = preset.artwork, let img = CoverArt.image(preset) {
+                picture(img, size: size, y: art.focus)
+            } else {
+                Rectangle().fill(preset.gradient)
+            }
         case .file, .url:
             if let image {
-                let h = pictureHeight(image, width: size.width, banner: size.height)
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: max(size.width, size.height * aspect(image)), height: h)
-                    .offset(y: (h - size.height) * (0.5 - shownY / 100))
-                    .frame(width: size.width, height: size.height)
+                picture(image, size: size, y: shownY)
             } else {
                 Rectangle().fill(Color.primary.opacity(0.06))
                     .overlay {
@@ -173,6 +202,18 @@ struct CoverBanner: View {
                     }
             }
         }
+    }
+
+    /// The picture cropped to the banner, with the part at `y` (0 = top, 100 = bottom) showing.
+    private func picture(_ img: NSImage, size: CGSize, y: Double) -> some View {
+        let h = pictureHeight(img, width: size.width, banner: size.height)
+        return Image(nsImage: img)
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fill)
+            .frame(width: max(size.width, size.height * aspect(img)), height: h)
+            .offset(y: (h - size.height) * (0.5 - y / 100))
+            .frame(width: size.width, height: size.height)
     }
 
     private func aspect(_ img: NSImage) -> CGFloat {
@@ -279,7 +320,7 @@ private struct CoverButton: View {
 
 // MARK: - Picker
 
-/// "Change cover": the built-in colours and gradients, a picture from disk, or a link.
+/// "Change cover": the built-in artwork, colours and gradients, a picture from disk, or a link.
 struct CoverPicker: View {
     @Environment(AppModel.self) private var app
     let page: LocalPage
@@ -317,16 +358,25 @@ struct CoverPicker: View {
     private var current: String? { Cover(page.page.cover)?.preset?.name }
 
     private var gallery: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            section("Colours", CoverPreset.solids)
-            section("Gradients", CoverPreset.gradients)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(CoverPreset.Section.allCases, id: \.self) { s in
+                    section(s.rawValue, CoverPreset.artwork(s), columns: 3)
+                }
+                section("Colours", CoverPreset.solids)
+                section("Gradients", CoverPreset.gradients)
+            }
+            .padding(.bottom, 2)
         }
+        .frame(height: 440)
+        .scrollIndicators(.never)
     }
 
-    private func section(_ title: String, _ presets: [CoverPreset]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func section(_ title: String, _ presets: [CoverPreset], columns: Int = 4) -> some View {
+        let w = (408 - CGFloat(columns - 1) * 8) / CGFloat(columns), h: CGFloat = columns == 3 ? 70 : 52
+        return VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(96), spacing: 8), count: 4), alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: 8), count: columns), alignment: .leading, spacing: 8) {
                 ForEach(presets) { p in
                     Button {
                         app.setCover(page.id, Cover(source: .preset(p.name)).raw)
@@ -334,7 +384,14 @@ struct CoverPicker: View {
                     } label: {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(p.gradient)
-                            .frame(width: 96, height: 52)
+                            .frame(width: w, height: h)
+                            .overlay {
+                                if let img = CoverArt.image(p, thumbnail: true) {
+                                    Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+                                        .frame(width: w, height: h)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                }
+                            }
                             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
                                 current == p.name ? Theme.accent : Color.primary.opacity(0.08),
                                 lineWidth: current == p.name ? 2 : 1))

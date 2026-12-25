@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Key
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.AlertDialog
@@ -34,7 +33,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -61,8 +59,6 @@ import com.openvibes.notessync.util.TimeUtil
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    showDrawerButton: Boolean,
-    onOpenDrawer: () -> Unit,
     onNavigateBack: () -> Unit,
     onLoggedOut: () -> Unit,
 ) {
@@ -78,14 +74,8 @@ fun SettingsScreen(
             TopAppBar(
                 title = { Text("Settings") },
                 navigationIcon = {
-                    if (showDrawerButton) {
-                        IconButton(onClick = onOpenDrawer) {
-                            Icon(Icons.Outlined.Menu, contentDescription = "Menu")
-                        }
-                    } else {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                        }
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
@@ -100,7 +90,7 @@ fun SettingsScreen(
         ) {
             // Server URL & Health
             item(key = "settings-server") {
-                OutlinedCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                SettingsCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -134,7 +124,7 @@ fun SettingsScreen(
                             }
                             state.healthResult?.let { h ->
                                 Text(
-                                    text = "Connected (v${h.version}, DB: ${if (h.db) "ok" else "err"}, Ollama: ${if (h.ollama) "ok" else "off"})",
+                                    text = "Connected" + if (!h.db) ", but its database is down" else if (!h.ollama) ", without AI" else "",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -156,7 +146,7 @@ fun SettingsScreen(
 
             // Sync
             item(key = "settings-sync") {
-                OutlinedCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                SettingsCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -199,7 +189,7 @@ fun SettingsScreen(
             }
 
             item(key = "settings-note-taste") {
-                OutlinedCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                SettingsCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -266,7 +256,7 @@ fun SettingsScreen(
 
             // AI access / Personal API tokens & MCP snippet
             item(key = "settings-ai-access") {
-                OutlinedCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                SettingsCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -421,7 +411,7 @@ fun SettingsScreen(
 
             // Account & Logout
             item(key = "settings-account") {
-                OutlinedCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                SettingsCard {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -441,8 +431,8 @@ fun SettingsScreen(
                             onClick = { showLogoutDialog = true },
                             enabled = !state.isLoggingOut,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError,
+                                containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.1f),
+                                contentColor = MaterialTheme.colorScheme.error,
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -518,4 +508,13 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) { content() }
 }

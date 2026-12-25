@@ -53,7 +53,15 @@ final class EditorModel {
     private(set) var focusedBlockID: UUID?
     private(set) var titleFocused = false
 
-    @ObservationIgnored let undoManager = UndoManager()
+    @ObservationIgnored let undoStack = UndoStack()
+    /// ⌘Z and ⇧⌘Z from a text view.
+    @ObservationIgnored var onUndo: (() -> Void)?
+    @ObservationIgnored var onRedo: (() -> Void)?
+    /// Opens the page an undo step belongs to.
+    @ObservationIgnored var onShowPage: ((String) -> Void)?
+    @ObservationIgnored private var typing: Typing?
+    /// The text each page had when this window last wrote or showed it. Undo only touches a page that still has it.
+    @ObservationIgnored private var known: [String: String] = [:]
     @ObservationIgnored var store: LocalStore?
     @ObservationIgnored var onEdited: (() -> Void)?
     @ObservationIgnored var onOpenPage: ((String) -> Void)?
@@ -79,9 +87,8 @@ final class EditorModel {
     func load(pageID id: String?) {
         slashCancel()
         formatBar.hide()
-        undoManager.removeAllActions()
         tables.removeAll()
-        cellEdit = nil
+        typing = nil
         selection = nil
         pendingFocus = nil
         typeAhead.removeAll()
@@ -97,6 +104,8 @@ final class EditorModel {
         blocks = Markdown.parse(lp.page.content)
         BlockOps.ensureTrailingParagraph(&blocks)
         lastSaved = lp.page.content
+        if let k = known[id], k != lastSaved { undoStack.dropTextEdits(of: id) }
+        known[id] = lastSaved
     }
 
     /// The stored page changed under us (sync pulled a newer version, or another view edited it).
@@ -108,6 +117,10 @@ final class EditorModel {
             blocks = Markdown.parse(lp.page.content)
             BlockOps.ensureTrailingParagraph(&blocks)
             lastSaved = lp.page.content
+            // Undoing what was typed before would throw away the other device's text.
+            undoStack.dropTextEdits(of: lp.id)
+            known[lp.id] = lastSaved
+            typing = nil
             if let focused, let offset, focused < blocks.count {
                 requestFocus(FocusTarget(blockID: blocks[focused].id, caret: .offset(min(offset, (blocks[focused].text as NSString).length))))
             }
@@ -123,6 +136,7 @@ final class EditorModel {
         let md = Markdown.serialize(blocks)
         guard md != lastSaved else { return }
         lastSaved = md
+        known[pageID] = md
         store?.setContent(id: pageID, md)
         onEdited?()
     }
@@ -130,9 +144,32 @@ final class EditorModel {
     func titleChanged(_ newTitle: String) {
         guard let pageID, !readOnly else { return }
         let t = newTitle.replacingOccurrences(of: "\n", with: " ")
+        let old = title
         title = t
         store?.setTitle(id: pageID, t)
         onEdited?()
+        guard t != old else { return }
+        if continuesTyping(.title, old: old, new: t, caret: nil, pause: 1.5), let box = typing?.title {
+            box.after = t
+            return
+        }
+        let box = Change(before: old, after: t)
+        let step = UndoStep("Title", pageID: pageID,
+                            undo: { [weak self] in self?.showTitle(box.before, of: pageID) ?? false },
+                            redo: { [weak self] in self?.showTitle(box.after, of: pageID) ?? false })
+        undoStack.push(step)
+        typing = Typing(target: .title, step: step, title: box, deleting: t.utf16.count < old.utf16.count, last: Date())
+    }
+
+    private func showTitle(_ t: String, of id: String) -> Bool {
+        if pageID != id { onShowPage?(id) }
+        guard pageID == id, !readOnly else { return false }
+        typing = nil
+        title = t
+        store?.setTitle(id: id, t)
+        focusTitle()
+        onEdited?()
+        return true
     }
 
     // MARK: Lookups & views
@@ -168,8 +205,9 @@ final class EditorModel {
 
     func userChangedText(_ id: UUID, text: String, selection sel: NSRange) {
         guard let i = index(of: id) else { return }
-        cellEdit = nil
+        let before = blocks
         blocks[i].text = text
+        recordTyping(.block(id), "Typing", before: before, old: before[i].text, new: text, caret: sel.location)
         let snapshot = blocks
         if let caret = BlockOps.applyShortcut(&blocks, index: i, caret: sel.location) {
             registerUndo("Markdown shortcut", before: snapshot)
@@ -198,27 +236,96 @@ final class EditorModel {
 
     // MARK: Structural editing
 
-    private func registerUndo(_ name: String, before: [Block]) {
-        cellEdit = nil
-        let after = blocks
-        undoManager.registerUndo(withTarget: self) { target in
-            MainActor.assumeIsolated { target.applySnapshot(before, counterpart: after, name: name) }
-        }
-        undoManager.setActionName(name)
+    /// What a step puts back. `after` grows while a run of typing goes on.
+    final class Change<Value> {
+        let before: Value
+        var after: Value
+        init(before: Value, after: Value) { self.before = before; self.after = after }
     }
 
-    private func applySnapshot(_ target: [Block], counterpart: [Block], name: String) {
-        cellEdit = nil
-        let current = blocks
+    enum TypingTarget: Equatable {
+        case title, block(UUID), cell(UUID, row: Int, col: Int), language(UUID)
+    }
+
+    /// The run of typing that ⌘Z takes back in one go: one place, no long pause, only adding or only deleting.
+    struct Typing {
+        var target: TypingTarget
+        var step: UndoStep
+        var blocks: Change<[Block]>?
+        var title: Change<String>?
+        var deleting: Bool
+        var last: Date
+        var count = 1
+    }
+
+    /// Does this keystroke belong to the step before it? (Also notes the time when it does.)
+    private func continuesTyping(_ target: TypingTarget, old: String, new: String, caret: Int?, pause: TimeInterval) -> Bool {
+        let delta = new.utf16.count - old.utf16.count
+        // Anything longer than one character (an emoji is two) is a paste, a format or a completion.
+        guard delta != 0, abs(delta) <= 2, let t = typing, t.target == target, t.deleting == (delta < 0),
+              undoStack.top === t.step, Date().timeIntervalSince(t.last) < pause else { return false }
+        // Long runs break at a word.
+        if t.count >= 24, delta > 0, let caret, caret >= 2, caret <= new.utf16.count,
+           let before = Unicode.Scalar((new as NSString).character(at: caret - 2)), CharacterSet.whitespaces.contains(before) { return false }
+        typing?.last = Date()
+        typing?.count += 1
+        return true
+    }
+
+    private func recordTyping(_ target: TypingTarget, _ name: String, before: [Block], old: String, new: String, caret: Int?, pause: TimeInterval = 1.5) {
+        guard old != new else { return }
+        if continuesTyping(target, old: old, new: new, caret: caret, pause: pause), let box = typing?.blocks {
+            box.after = blocks
+            return
+        }
+        let delta = new.utf16.count - old.utf16.count
+        guard let (step, box) = registerUndo(name, before: before) else { return }
+        if delta != 0, abs(delta) <= 2 {
+            typing = Typing(target: target, step: step, blocks: box, deleting: delta < 0, last: Date())
+        }
+    }
+
+    @discardableResult
+    private func registerUndo(_ name: String, before: [Block]) -> (UndoStep, Change<[Block]>)? {
+        typing = nil
+        guard let pageID else { return nil }
+        let box = Change(before: before, after: blocks)
+        let step = UndoStep(name, pageID: pageID, isTextEdit: true,
+                            undo: { [weak self] in self?.show(box.before, of: pageID) ?? false },
+                            redo: { [weak self] in self?.show(box.after, of: pageID) ?? false })
+        undoStack.push(step)
+        return (step, box)
+    }
+
+    /// Puts the blocks of an undo step back, opening their page first when another one is showing.
+    private func show(_ target: [Block], of id: String) -> Bool {
+        let expected = known[id]
+        if pageID != id { onShowPage?(id) }
+        guard pageID == id, !readOnly, lastSaved == expected else { return false }
+        typing = nil
+        slashCancel()
+        let old = blocks
         blocks = target
         BlockOps.ensureTrailingParagraph(&blocks)
-        slashCancel()
-        undoManager.registerUndo(withTarget: self) { t in
-            MainActor.assumeIsolated { t.applySnapshot(counterpart, counterpart: current, name: name) }
-        }
-        undoManager.setActionName(name)
         layoutVersion += 1
+        focusChange(from: old)
         save()
+        return true
+    }
+
+    /// The caret goes to the end of the text that undo changed.
+    private func focusChange(from old: [Block]) {
+        func same(_ a: Block, _ b: Block) -> Bool { a.kind == b.kind && a.text == b.text && a.indent == b.indent }
+        guard let first = blocks.indices.first(where: { $0 >= old.count || !same(blocks[$0], old[$0]) }) ?? blocks.indices.last,
+              blocks[first].takesCaret else { return }
+        let new = blocks[first].text as NSString
+        let was = (first < old.count ? old[first].text : "") as NSString
+        let shared = min(new.length, was.length)
+        var head = 0
+        while head < shared, new.character(at: head) == was.character(at: head) { head += 1 }
+        var tail = 0
+        while tail < shared - head, new.character(at: new.length - 1 - tail) == was.character(at: was.length - 1 - tail) { tail += 1 }
+        requestFocus(FocusTarget(blockID: blocks[first].id, caret: .offset(new.length - tail)))
     }
 
     func focus(_ caret: EditorCaret) {
@@ -317,7 +424,10 @@ final class EditorModel {
 
     func setCodeLanguage(_ id: UUID, _ language: String) {
         guard let i = index(of: id), case .code = blocks[i].kind else { return }
+        guard case .code(let old) = blocks[i].kind, old != language else { return }
+        let before = blocks
         blocks[i].kind = .code(language: language)
+        recordTyping(.language(id), "Code language", before: before, old: "\(old)", new: "\(language)", caret: nil)
         save()
     }
 
@@ -353,33 +463,22 @@ final class EditorModel {
         save()
     }
 
-    /// The run of typing in one cell that ⌘Z takes back in one go.
-    private struct CellEdit { var id: UUID, row: Int, col: Int, last: Date }
-    @ObservationIgnored private var cellEdit: CellEdit?
-
     /// Text typed in a cell (row -1 is the header). Saved right away.
     func userChangedCell(_ id: UUID, row: Int, col: Int, text: String) {
         guard let i = index(of: id), !readOnly, var t = table(of: blocks[i]) else { return }
+        let old = (row < 0 ? t.header[safe: col] : t.rows[safe: row]?[safe: col]) ?? ""
         t.setCell(row, col, text)
         let md = t.serialize()
         guard t != table(of: blocks[i]) else { return }
         let before = blocks
         tables[id] = (md, t)
         blocks[i].text = md
-        if let e = cellEdit, e.id == id, e.row == row, e.col == col, Date().timeIntervalSince(e.last) < 3 {
-            cellEdit?.last = Date()
-        } else {
-            undoManager.registerUndo(withTarget: self) { target in
-                MainActor.assumeIsolated { target.applySnapshot(before, counterpart: target.blocks, name: "Edit Cell") }
-            }
-            undoManager.setActionName("Edit Cell")
-            cellEdit = CellEdit(id: id, row: row, col: col, last: Date())
-        }
+        recordTyping(.cell(id, row: row, col: col), "Edit Cell", before: before, old: old, new: text, caret: nil, pause: 3)
         save()
     }
 
     /// The caret left the cell: the next typing is a new undo step.
-    func endCellEdit() { cellEdit = nil }
+    func endCellEdit() { typing = nil }
 
     func toggleRawTable(_ id: UUID) {
         if rawTables.contains(id) {
@@ -694,7 +793,9 @@ final class EditorModel {
     /// Replace the text of a block with the result of `InlineFormat` and select the new range.
     func applyTextEdit(blockID: UUID, _ edit: TextEdit) {
         guard let i = index(of: blockID) else { return }
+        let before = blocks
         blocks[i].text = edit.text
+        registerUndo("Format", before: before)
         requestFocus(FocusTarget(blockID: blockID, caret: .offset(edit.selection.location)))
         if edit.selection.length > 0, let v = views[blockID]?.view {
             DispatchQueue.main.async { [weak v] in v?.setSelectedRange(edit.selection) }
@@ -737,6 +838,17 @@ final class EditorModel {
 
     /// Plain Markdown of the whole page, or of the selection when there is one.
     var pageMarkdown: String { Markdown.serialize(blocks) }
+
+    /// Puts an older version of the page back (Page History).
+    func replacePage(with markdown: String, undoName: String) {
+        guard !readOnly else { return }
+        let before = blocks
+        blocks = Markdown.parse(markdown)
+        BlockOps.ensureTrailingParagraph(&blocks)
+        registerUndo(undoName, before: before)
+        layoutVersion += 1
+        save()
+    }
 
     func insertMarkdown(_ markdown: String, replacingSelection: Bool, replacePage: Bool) {
         guard !readOnly else { return }

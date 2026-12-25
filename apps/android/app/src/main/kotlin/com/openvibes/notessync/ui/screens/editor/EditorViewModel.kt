@@ -13,7 +13,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.openvibes.notessync.AppContainer
 import com.openvibes.notessync.data.local.PageEntity
+import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.remote.ApiException
+import com.openvibes.notessync.data.remote.PageRevision
 import com.openvibes.notessync.data.remote.SearchResultDto
 import com.openvibes.notessync.data.repository.PageTreeHelper
 import com.openvibes.notessync.markdown.BlockEditorOperations
@@ -25,6 +27,8 @@ import com.openvibes.notessync.markdown.MarkdownParser
 import com.openvibes.notessync.markdown.MarkdownSerializer
 import com.openvibes.notessync.markdown.editableText
 import com.openvibes.notessync.markdown.withId
+import com.openvibes.notessync.ui.components.Cover
+import com.openvibes.notessync.ui.components.CoverPreset
 import com.openvibes.notessync.util.ConflictTitleHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,12 +61,18 @@ data class EditorUiState(
     val breadcrumbs: List<PageEntity> = emptyList(),
     val subPages: List<PageEntity> = emptyList(),
     val allActivePages: List<PageEntity> = emptyList(),
+    val workspaces: List<WorkspaceEntity> = emptyList(),
+    val currentWorkspace: WorkspaceEntity? = null,
     val isConflictCopy: Boolean = false,
     val relatedState: RelatedPagesState = RelatedPagesState.Idle,
     /** "Uploading photo.jpg…" while an upload or text import runs. */
     val fileJob: String? = null,
     /** One-off message (errors, "Imported 120 characters") shown in a snackbar. */
     val fileMessage: String? = null,
+    /** [fileMessage] can be taken back with undo (a restored version). */
+    val messageHasUndo: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
 ) {
     fun toDocumentState(): EditorDocumentState = EditorDocumentState(
         blocks = blocks,
@@ -111,6 +121,7 @@ class EditorViewModel(
     // replace the blocks being edited (that re-created the focused text field and dropped keystrokes).
     private var pendingWrites = 0
     private var lastWrittenLocalVersion = -1
+    private val history = EditHistory()
     private var relatedJob: Job? = null
     private var loadedRelatedForRev: Int? = null
 
@@ -119,15 +130,19 @@ class EditorViewModel(
             combine(
                 container.pageRepository.observePage(pageId),
                 container.pageRepository.observeActivePages(),
-            ) { page, activePages ->
-                page to activePages
-            }.collect { (page, activePages) ->
+                container.pageRepository.observeActiveWorkspaces(),
+            ) { page, activePages, workspaces ->
+                Triple(page, activePages, workspaces)
+            }.collect { (page, activePages, workspaces) ->
                 if (page == null) {
-                    _uiState.update { it.copy(isLoading = false, page = null, allActivePages = activePages) }
+                    _uiState.update { it.copy(isLoading = false, page = null, allActivePages = activePages, workspaces = workspaces, currentWorkspace = null) }
                     return@collect
                 }
 
                 val activeMap = activePages.associateBy { it.id }
+                val liveWsIds = workspaces.map { it.id }.toSet()
+                val currentWs = PageTreeHelper.effectiveWorkspaceId(page.id, activeMap, liveWsIds)
+                    ?.let { id -> workspaces.find { it.id == id } }
                 val breadcrumbs = PageTreeHelper.breadcrumbsFor(page.id, activeMap)
                 val subPages = activePages
                     .filter { it.parentId == page.id }
@@ -156,25 +171,33 @@ class EditorViewModel(
                     lastTitleFromEditor = page.title
                     lastLoadedRev = page.rev
 
+                    history.reset(EditSnapshot(page.title, parsedBlocks, page.icon, page.cover))
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            canUndo = false,
+                            canRedo = false,
                             page = page,
                             title = page.title,
                             blocks = parsedBlocks,
                             breadcrumbs = breadcrumbs,
                             subPages = subPages,
                             allActivePages = activePages,
+                            workspaces = workspaces,
+                            currentWorkspace = currentWs,
                             isConflictCopy = ConflictTitleHelper.isConflictCopy(page.title),
                         )
                     }
                 } else {
+                    if (!staleEmission) history.adoptLooks(page.icon, page.cover)
                     _uiState.update {
                         it.copy(
                             page = page,
                             breadcrumbs = breadcrumbs,
                             subPages = subPages,
                             allActivePages = activePages,
+                            workspaces = workspaces,
+                            currentWorkspace = currentWs,
                             isConflictCopy = ConflictTitleHelper.isConflictCopy(page.title),
                         )
                     }
@@ -226,7 +249,7 @@ class EditorViewModel(
     fun onTitleChange(newTitle: String) {
         val trimmed = newTitle.take(500)
         _uiState.update { it.copy(title = trimmed, isConflictCopy = ConflictTitleHelper.isConflictCopy(trimmed)) }
-        persistChanges(trimmed, _uiState.value.blocks)
+        persistChanges(trimmed, _uiState.value.blocks, typing = "title")
     }
 
     fun onFocusBlock(blockId: String?, cursorAtEnd: Boolean = false) {
@@ -239,6 +262,7 @@ class EditorViewModel(
                 )
             )
         }
+        noteCaret()
     }
 
     fun onFocusConfirmed(blockId: String) {
@@ -260,6 +284,7 @@ class EditorViewModel(
     ) {
         var titleToPersist: String? = null
         var blocksToPersist: List<MarkdownBlock>? = null
+        val before = _uiState.value.blocks
         _uiState.update { state ->
             val out = EditorStateMachine.onBlockValueChange(
                 state = state.toDocumentState(),
@@ -277,9 +302,68 @@ class EditorViewModel(
         val title = titleToPersist
         val blocks = blocksToPersist
         if (title != null && blocks != null) {
-            persistChanges(title, blocks)
+            persistChanges(title, blocks, typingRun(blockId, before, blocks))
+        } else {
+            noteCaret()
         }
     }
+
+    /** Names the typing this change belongs to, or null when it did more than change one block's text. */
+    private fun typingRun(blockId: String, before: List<MarkdownBlock>, after: List<MarkdownBlock>): String? {
+        if (before.size != after.size) return null
+        val old = before.find { it.id == blockId } ?: return null
+        val new = after.find { it.id == blockId } ?: return null
+        if (old::class != new::class) return null
+        return EditHistory.typingIn(blockId, old.editableText() ?: return null, new.editableText() ?: return null)
+    }
+
+    private fun noteCaret() {
+        val s = _uiState.value
+        history.caret(s.focusedBlockId, s.focusedBlockId?.let { s.selections[it] })
+    }
+
+    // ---- Undo
+
+    fun undo() = show(history.current, history.undo())
+
+    fun redo() = show(history.current, history.redo())
+
+    private fun show(from: EditSnapshot?, target: EditSnapshot?) {
+        if (from == null || target == null) return
+        _uiState.update { state ->
+            // The keyboard stays when it was open, and never opens because of an undo.
+            val focus = target.focusedBlockId?.takeIf { id -> state.focusedBlockId != null && target.blocks.any { it.id == id } }
+            state.copy(
+                title = target.title,
+                isConflictCopy = ConflictTitleHelper.isConflictCopy(target.title),
+                blocks = target.blocks,
+                focusedBlockId = focus,
+                selections = if (focus != null && target.selection != null) state.selections + (focus to target.selection) else state.selections,
+                compositions = emptyMap(),
+                focusHandoff = null,
+                canUndo = history.canUndo,
+                canRedo = history.canRedo,
+            )
+        }
+        if (from.title != target.title || from.blocks != target.blocks) save(target.title, target.blocks)
+        if (from.icon != target.icon) saving { container.pageRepository.setIcon(pageId, target.icon) }
+        if (from.cover != target.cover) saving { container.pageRepository.setCover(pageId, target.cover) }
+    }
+
+    // ---- Older versions
+
+    suspend fun versions(): List<PageRevision> = container.apiClient.getRevisions(pageId)
+
+    suspend fun versionText(rev: Int): String = container.apiClient.getRevision(pageId, rev).content.orEmpty()
+
+    fun restoreVersion(markdown: String, from: String) {
+        val blocks = MarkdownParser.parse(markdown).ifEmpty { listOf(MarkdownBlock.Paragraph(text = "")) }
+        _uiState.update { it.copy(blocks = blocks, focusedBlockId = null, compositions = emptyMap(), focusHandoff = null) }
+        persistChanges(_uiState.value.title, blocks)
+        _uiState.update { it.copy(fileMessage = "Restored the version from $from", messageHasUndo = true) }
+    }
+
+    fun currentMarkdown(): String = MarkdownSerializer.serialize(_uiState.value.blocks)
 
     fun onEnterKeyPressed(blockId: String) {
         var titleToPersist: String? = null
@@ -488,7 +572,7 @@ class EditorViewModel(
         fileAnchor = state.focusedBlockId ?: state.blocks.lastOrNull { it.editableText()?.isNotEmpty() != false }?.id
     }
 
-    fun consumeFileMessage() = _uiState.update { it.copy(fileMessage = null) }
+    fun consumeFileMessage() = _uiState.update { it.copy(fileMessage = null, messageHasUndo = false) }
 
     private fun insertMarkdownAtAnchor(markdown: String) {
         val parsed = MarkdownParser.parse(markdown).ifEmpty { listOf(MarkdownBlock.Paragraph(text = markdown.trim())) }
@@ -631,8 +715,9 @@ class EditorViewModel(
             if (block is MarkdownBlock.Table && block.id == blockId) block.copy(rawMarkdown = markdown) else block
         }
         if (updated == _uiState.value.blocks) return
+        val old = (_uiState.value.blocks.find { it.id == blockId } as? MarkdownBlock.Table)?.rawMarkdown
         _uiState.update { it.copy(blocks = updated) }
-        persistChanges(_uiState.value.title, updated)
+        persistChanges(_uiState.value.title, updated, old?.let { EditHistory.typingInTable(blockId, it, markdown) })
     }
 
     fun removeBlock(blockId: String) {
@@ -715,12 +800,17 @@ class EditorViewModel(
         ).result
 
     fun setIcon(icon: String?) {
-        viewModelScope.launch { container.pageRepository.setIcon(pageId, icon) }
+        history.current?.let { record(it.copy(icon = icon)) }
+        saving { container.pageRepository.setIcon(pageId, icon) }
     }
 
     fun setCover(cover: String?) {
-        viewModelScope.launch { container.pageRepository.setCover(pageId, cover) }
+        history.current?.let { record(it.copy(cover = cover)) }
+        saving { container.pageRepository.setCover(pageId, cover) }
     }
+
+    /** A new cover is one of the geometric pictures, picked at random. */
+    fun addCover() = setCover(Cover(Cover.Source.Preset(CoverPreset.random().name)).raw)
 
     /** Uploads one picture and makes it the page's cover. */
     fun uploadCover(resolver: ContentResolver, uri: Uri) {
@@ -730,7 +820,7 @@ class EditorViewModel(
                 val f = PreparedFile.load(resolver, uri)
                 val up = container.apiClient.uploadFile(f.bytes, f.filename, f.mimeType)
                 container.fileCache.store(up.id, f.bytes)
-                container.pageRepository.setCover(pageId, "nsfile://${up.id}")
+                setCover("nsfile://${up.id}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -745,24 +835,7 @@ class EditorViewModel(
         viewModelScope.launch { container.pageRepository.toggleFavorite(pageId) }
     }
 
-    fun movePage(newParentId: String?) {
-        viewModelScope.launch { container.pageRepository.movePage(pageId, newParentId) }
-    }
-
-    fun resolveConflictCopy() {
-        viewModelScope.launch {
-            container.pageRepository.resolveConflictSuffix(pageId)
-            val resolved = ConflictTitleHelper.stripConflictSuffix(_uiState.value.title)
-            _uiState.update { it.copy(title = resolved, isConflictCopy = false) }
-        }
-    }
-
-    fun moveToTrash(onDone: () -> Unit) {
-        viewModelScope.launch {
-            container.pageRepository.moveToTrash(pageId)
-            onDone()
-        }
-    }
+    fun resolveConflictCopy() = onTitleChange(ConflictTitleHelper.stripConflictSuffix(_uiState.value.title))
 
     fun createSubPage(onCreated: (String) -> Unit) {
         viewModelScope.launch {
@@ -789,15 +862,37 @@ class EditorViewModel(
         persistChanges(_uiState.value.title, result.blocks)
     }
 
-    private fun persistChanges(title: String, blocks: List<MarkdownBlock>) {
+    /** Saves an edit and makes it a step to undo; [typing] joins letters typed in one go (see [EditHistory.record]). */
+    private fun persistChanges(title: String, blocks: List<MarkdownBlock>, typing: String? = null) {
+        val s = _uiState.value
+        val looks = history.current
+        record(
+            EditSnapshot(title, blocks, looks?.icon, looks?.cover, s.focusedBlockId, s.focusedBlockId?.let { s.selections[it] }),
+            typing,
+        )
+        save(title, blocks)
+    }
+
+    private fun record(next: EditSnapshot, typing: String? = null) {
+        history.record(next, typing)
+        _uiState.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
+    }
+
+    private fun save(title: String, blocks: List<MarkdownBlock>) {
         val serialized = MarkdownSerializer.serialize(blocks)
         lastSerializedFromEditor = serialized
         lastTitleFromEditor = title
+        saving {
+            val version = container.pageRepository.updateTitleAndContent(pageId, title, serialized)
+            if (version != null && version > lastWrittenLocalVersion) lastWrittenLocalVersion = version
+        }
+    }
+
+    private fun saving(write: suspend () -> Unit) {
         pendingWrites++
         viewModelScope.launch {
             try {
-                val version = container.pageRepository.updateTitleAndContent(pageId, title, serialized)
-                if (version != null && version > lastWrittenLocalVersion) lastWrittenLocalVersion = version
+                write()
             } finally {
                 pendingWrites--
             }

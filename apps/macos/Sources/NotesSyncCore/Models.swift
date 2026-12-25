@@ -1,11 +1,89 @@
 import Foundation
 
+// MARK: - Workspace (CONTRACT §2.2)
+
+public struct Workspace: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var icon: String?
+    public var sortOrder: Double
+    public var createdAt: Timestamp
+    public var updatedAt: Timestamp
+    public var purged: Bool
+    public var rev: Int
+    public var seq: Int
+
+    public init(
+        id: String = Page.newID(),
+        name: String,
+        icon: String? = nil,
+        sortOrder: Double = 0,
+        createdAt: Timestamp = .now,
+        updatedAt: Timestamp? = nil,
+        purged: Bool = false,
+        rev: Int = 0,
+        seq: Int = 0
+    ) {
+        self.id = id
+        self.name = name
+        self.icon = icon
+        self.sortOrder = sortOrder
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt ?? createdAt
+        self.purged = purged
+        self.rev = rev
+        self.seq = seq
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, icon, sortOrder, createdAt, updatedAt, purged, rev, seq
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id).lowercased()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        sortOrder = try c.decodeIfPresent(Double.self, forKey: .sortOrder) ?? 0
+        createdAt = try c.decode(Timestamp.self, forKey: .createdAt)
+        updatedAt = try c.decodeIfPresent(Timestamp.self, forKey: .updatedAt) ?? createdAt
+        purged = try c.decodeIfPresent(Bool.self, forKey: .purged) ?? false
+        rev = try c.decodeIfPresent(Int.self, forKey: .rev) ?? 0
+        seq = try c.decodeIfPresent(Int.self, forKey: .seq) ?? 0
+    }
+
+    public var displayName: String { name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled" : name }
+}
+
+@dynamicMemberLookup
+public struct LocalWorkspace: Hashable, Sendable, Identifiable {
+    public var workspace: Workspace
+    public var baseRev: Int
+    public var dirty: Bool
+    public var localVersion: Int
+    public var syncError: String?
+
+    public init(workspace: Workspace, baseRev: Int = 0, dirty: Bool = false, localVersion: Int = 0, syncError: String? = nil) {
+        self.workspace = workspace
+        self.baseRev = baseRev
+        self.dirty = dirty
+        self.localVersion = localVersion
+        self.syncError = syncError
+    }
+
+    public var id: String { workspace.id }
+
+    public subscript<T>(dynamicMember keyPath: KeyPath<Workspace, T>) -> T { workspace[keyPath: keyPath] }
+}
+
 // MARK: - Page (CONTRACT §2.1)
 
 /// The wire representation of a page. snake_case on the wire; the shared coders map it.
 public struct Page: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var parentId: String?
+    /// nil = Open (not inside any workspace).
+    public var workspaceId: String?
     public var title: String
     public var icon: String?
     /// The banner across the top of the page (see `Cover`), or nil.
@@ -23,6 +101,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
     public init(
         id: String = Page.newID(),
         parentId: String? = nil,
+        workspaceId: String? = nil,
         title: String = "",
         icon: String? = nil,
         cover: String? = nil,
@@ -38,6 +117,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
     ) {
         self.id = id
         self.parentId = parentId
+        self.workspaceId = workspaceId
         self.title = title
         self.icon = icon
         self.cover = cover
@@ -56,7 +136,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
     public static func newID() -> String { UUID().uuidString.lowercased() }
 
     enum CodingKeys: String, CodingKey {
-        case id, parentId, title, icon, cover, content, sortOrder, isFavorite, createdAt, updatedAt
+        case id, parentId, workspaceId, title, icon, cover, content, sortOrder, isFavorite, createdAt, updatedAt
         case deletedAt, purged, rev, seq
     }
 
@@ -64,6 +144,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id).lowercased()
         parentId = try c.decodeIfPresent(String.self, forKey: .parentId)?.lowercased()
+        workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)?.lowercased()
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         icon = try c.decodeIfPresent(String.self, forKey: .icon)
         cover = try c.decodeIfPresent(String.self, forKey: .cover)
@@ -82,6 +163,7 @@ public struct Page: Codable, Hashable, Sendable, Identifiable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(parentId, forKey: .parentId)
+        try c.encode(workspaceId, forKey: .workspaceId)
         try c.encode(title, forKey: .title)
         try c.encode(icon, forKey: .icon)
         try c.encode(cover, forKey: .cover)
@@ -176,10 +258,75 @@ public struct CreatedAPIToken: Codable, Sendable {
 
 // MARK: - Sync (CONTRACT §5)
 
+public struct WorkspacePushChange: Codable, Sendable, Equatable {
+    public var id: String
+    public var baseRev: Int
+    public var name: String
+    public var icon: String?
+    public var sortOrder: Double
+    public var createdAt: Timestamp
+    public var updatedAt: Timestamp
+    public var purged: Bool
+
+    public init(_ local: LocalWorkspace) {
+        let w = local.workspace
+        id = w.id
+        baseRev = local.baseRev
+        name = w.name
+        icon = w.icon
+        sortOrder = w.sortOrder
+        createdAt = w.createdAt
+        updatedAt = w.updatedAt
+        purged = w.purged
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, baseRev, name, icon, sortOrder, createdAt, updatedAt, purged
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(baseRev, forKey: .baseRev)
+        try c.encode(name, forKey: .name)
+        try c.encode(icon, forKey: .icon)
+        try c.encode(sortOrder, forKey: .sortOrder)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encode(purged, forKey: .purged)
+    }
+}
+
+public struct WorkspacePushResult: Codable, Sendable {
+    public var id: String
+    public var status: PushStatus
+    public var workspace: Workspace?
+    public var error: String?
+
+    public init(id: String, status: PushStatus, workspace: Workspace? = nil, error: String? = nil) {
+        self.id = id
+        self.status = status
+        self.workspace = workspace
+        self.error = error
+    }
+
+    enum CodingKeys: String, CodingKey { case id, status, workspace, error }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id).lowercased()
+        let raw = try c.decode(String.self, forKey: .status)
+        status = PushStatus(rawValue: raw) ?? .rejected
+        workspace = try c.decodeIfPresent(Workspace.self, forKey: .workspace)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
 public struct PushChange: Codable, Sendable, Equatable {
     public var id: String
     public var baseRev: Int
     public var parentId: String?
+    public var workspaceId: String?
     public var title: String
     public var icon: String?
     public var cover: String?
@@ -196,6 +343,7 @@ public struct PushChange: Codable, Sendable, Equatable {
         id = p.id
         baseRev = local.baseRev
         parentId = p.parentId
+        workspaceId = p.workspaceId
         title = p.title
         icon = p.icon
         cover = p.cover
@@ -209,7 +357,7 @@ public struct PushChange: Codable, Sendable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, baseRev, parentId, title, icon, cover, content, sortOrder, isFavorite, createdAt, updatedAt
+        case id, baseRev, parentId, workspaceId, title, icon, cover, content, sortOrder, isFavorite, createdAt, updatedAt
         case deletedAt, purged
     }
 
@@ -219,6 +367,7 @@ public struct PushChange: Codable, Sendable, Equatable {
         try c.encode(id, forKey: .id)
         try c.encode(baseRev, forKey: .baseRev)
         try c.encode(parentId, forKey: .parentId)
+        try c.encode(workspaceId, forKey: .workspaceId)
         try c.encode(title, forKey: .title)
         try c.encode(icon, forKey: .icon)
         try c.encode(cover, forKey: .cover)
@@ -235,6 +384,13 @@ public struct PushChange: Codable, Sendable, Equatable {
 public struct PushRequest: Codable, Sendable {
     public var deviceId: String
     public var changes: [PushChange]
+    public var workspaces: [WorkspacePushChange]
+
+    public init(deviceId: String, changes: [PushChange], workspaces: [WorkspacePushChange] = []) {
+        self.deviceId = deviceId
+        self.changes = changes
+        self.workspaces = workspaces
+    }
 }
 
 public enum PushStatus: String, Codable, Sendable {
@@ -279,23 +435,46 @@ public struct PushResult: Codable, Sendable {
 
 public struct PushResponse: Codable, Sendable {
     public var results: [PushResult]
+    public var workspaceResults: [WorkspacePushResult]
     public var cursor: Int
 
-    public init(results: [PushResult], cursor: Int) {
+    public init(results: [PushResult], workspaceResults: [WorkspacePushResult] = [], cursor: Int) {
         self.results = results
+        self.workspaceResults = workspaceResults
         self.cursor = cursor
+    }
+
+    enum CodingKeys: String, CodingKey { case results, workspaceResults, cursor }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        results = try c.decodeIfPresent([PushResult].self, forKey: .results) ?? []
+        workspaceResults = try c.decodeIfPresent([WorkspacePushResult].self, forKey: .workspaceResults) ?? []
+        cursor = try c.decodeIfPresent(Int.self, forKey: .cursor) ?? 0
     }
 }
 
 public struct PullResponse: Codable, Sendable {
     public var pages: [Page]
+    public var workspaces: [Workspace]
     public var cursor: Int
     public var hasMore: Bool
 
-    public init(pages: [Page], cursor: Int, hasMore: Bool) {
+    public init(pages: [Page], workspaces: [Workspace] = [], cursor: Int, hasMore: Bool) {
         self.pages = pages
+        self.workspaces = workspaces
         self.cursor = cursor
         self.hasMore = hasMore
+    }
+
+    enum CodingKeys: String, CodingKey { case pages, workspaces, cursor, hasMore }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pages = try c.decodeIfPresent([Page].self, forKey: .pages) ?? []
+        workspaces = try c.decodeIfPresent([Workspace].self, forKey: .workspaces) ?? []
+        cursor = try c.decodeIfPresent(Int.self, forKey: .cursor) ?? 0
+        hasMore = try c.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
     }
 }
 
@@ -452,6 +631,30 @@ public struct TextImport: Codable, Sendable, Equatable {
 }
 
 /// The user's note-taking taste (CONTRACT §4): how they like notes written; the AI follows it.
+/// An older version of a page, as the server's history lists it (CONTRACT §6.4).
+public struct PageRevision: Codable, Hashable, Sendable, Identifiable {
+    public var rev: Int
+    public var title: String
+    public var icon: String?
+    /// Who wrote it: `app`, `mcp`, `ai` or `api`.
+    public var source: String
+    public var createdAt: Timestamp
+    public var chars: Int
+    /// Only when one version was asked for.
+    public var content: String?
+    public var id: Int { rev }
+
+    public init(rev: Int, title: String, icon: String? = nil, source: String = "app", createdAt: Timestamp, chars: Int, content: String? = nil) {
+        self.rev = rev
+        self.title = title
+        self.icon = icon
+        self.source = source
+        self.createdAt = createdAt
+        self.chars = chars
+        self.content = content
+    }
+}
+
 public struct NoteTaste: Codable, Sendable, Equatable {
     public var taste: String
     public var updatedAt: String?

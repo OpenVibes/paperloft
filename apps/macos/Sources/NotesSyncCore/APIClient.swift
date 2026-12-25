@@ -2,8 +2,14 @@ import Foundation
 
 /// The two calls the sync engine needs (lets tests substitute a fake server).
 public protocol SyncAPI: Sendable {
-    func push(deviceId: String, changes: [PushChange]) async throws -> PushResponse
+    func push(deviceId: String, changes: [PushChange], workspaces: [WorkspacePushChange]) async throws -> PushResponse
     func pull(since: Int, limit: Int) async throws -> PullResponse
+}
+
+extension SyncAPI {
+    public func push(deviceId: String, changes: [PushChange]) async throws -> PushResponse {
+        try await push(deviceId: deviceId, changes: changes, workspaces: [])
+    }
 }
 
 /// REST client for CONTRACT §4-§6: async/await, snake_case JSON, one automatic token refresh.
@@ -118,8 +124,8 @@ public actor APIClient: SyncAPI {
 
     // MARK: Sync
 
-    public func push(deviceId: String, changes: [PushChange]) async throws -> PushResponse {
-        let body = try encoder.encode(PushRequest(deviceId: deviceId, changes: changes))
+    public func push(deviceId: String, changes: [PushChange], workspaces: [WorkspacePushChange] = []) async throws -> PushResponse {
+        let body = try encoder.encode(PushRequest(deviceId: deviceId, changes: changes, workspaces: workspaces))
         let data = try await perform("POST", "sync/push", body: body, timeout: 60)
         return try decode(PushResponse.self, data)
     }
@@ -172,6 +178,16 @@ public actor APIClient: SyncAPI {
     public func related(pageId: String, limit: Int = 5) async throws -> [SearchResult] {
         struct R: Decodable { var results: [SearchResult] }
         return try await get("pages/\(pageId)/related", query: [URLQueryItem(name: "limit", value: String(limit))], as: R.self, timeout: 20).results
+    }
+
+    public func revisions(pageId: String) async throws -> [PageRevision] {
+        struct R: Decodable { var revisions: [PageRevision] }
+        return try await get("pages/\(pageId)/revisions", query: [URLQueryItem(name: "limit", value: "500")], as: R.self).revisions
+    }
+
+    public func revision(pageId: String, rev: Int) async throws -> PageRevision {
+        struct R: Decodable { var revision: PageRevision }
+        return try await get("pages/\(pageId)/revisions/\(rev)", as: R.self).revision
     }
 
     public func aiStatus() async throws -> AIStatus {

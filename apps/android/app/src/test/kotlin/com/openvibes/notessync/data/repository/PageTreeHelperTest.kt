@@ -110,4 +110,22 @@ class PageTreeHelperTest {
             snippet,
         )
     }
+
+    @Test
+    fun workspaceFilteringAndOpenFallbackWork() {
+        val openPage = page("open")
+        val wsRoot = page("wsRoot").copy(workspaceId = "ws-1")
+        val wsChild = page("wsChild", parentId = "wsRoot").copy(workspaceId = "ws-1")
+        val orphanWs = page("orphan").copy(workspaceId = "ws-deleted")
+        val all = listOf(openPage, wsRoot, wsChild, orphanWs)
+        val live = setOf("ws-1")
+        val byId = all.associateBy { it.id }
+
+        assertEquals("ws-1", PageTreeHelper.effectiveWorkspaceId("wsChild", byId, live))
+        assertNull(PageTreeHelper.effectiveWorkspaceId("orphan", byId, live))
+        assertEquals(listOf("wsRoot"), PageTreeHelper.buildTreeForWorkspace(all, "ws-1", live).map { it.page.id })
+        assertEquals(setOf("open", "orphan"), PageTreeHelper.buildTreeForWorkspace(all, null, live).map { it.page.id }.toSet())
+        assertEquals(2, PageTreeHelper.countPagesInWorkspace(all, "ws-1", live))
+        assertEquals(2, PageTreeHelper.countPagesInWorkspace(all, null, live))
+    }
 }

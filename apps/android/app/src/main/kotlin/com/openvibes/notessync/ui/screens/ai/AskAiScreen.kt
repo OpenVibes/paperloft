@@ -24,7 +24,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +38,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.openvibes.notessync.ui.components.HighlightedSnippetText
+import com.openvibes.notessync.ui.components.QuietNote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,8 +67,6 @@ import com.openvibes.notessync.ui.components.RichMarkdownView
 @Composable
 fun AskAiScreen(
     viewModel: AskAiViewModel,
-    showDrawerButton: Boolean,
-    onOpenDrawer: () -> Unit,
     onNavigateBack: () -> Unit,
     onOpenPage: (String) -> Unit,
 ) {
@@ -70,72 +78,51 @@ fun AskAiScreen(
             TopAppBar(
                 title = { Text("Ask AI") },
                 navigationIcon = {
-                    if (showDrawerButton) {
-                        IconButton(onClick = onOpenDrawer) {
-                            Icon(Icons.Outlined.Menu, contentDescription = "Menu")
-                        }
-                    } else {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = viewModel::checkAiAvailability) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Check AI status")
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
         },
         bottomBar = {
-            Surface(
-                tonalElevation = 2.dp,
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding(),
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).navigationBarsPadding().imePadding()
+                    .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column {
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = state.input,
-                            onValueChange = viewModel::onInputChange,
-                            placeholder = {
-                                Text(
-                                    if (state.scopedPageTitle != null) {
-                                        "Ask about \"${state.scopedPageTitle}\"…"
-                                    } else {
-                                        "Ask a question across your notes…"
-                                    }
-                                )
-                            },
-                            maxLines = 4,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = viewModel::sendQuestion,
-                            enabled = state.input.isNotBlank() && !state.isSending,
+                BasicTextField(
+                    value = state.input,
+                    onValueChange = viewModel::onInputChange,
+                    maxLines = 5,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        Box(
+                            Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+                                .heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 11.dp),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
-                            if (state.isSending) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(
-                                    Icons.AutoMirrored.Outlined.Send,
-                                    contentDescription = "Send",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
+                            if (state.input.isEmpty()) {
+                                Text(state.scopedPageTitle?.let { "Ask about “$it”" } ?: "Ask your notes", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            inner()
                         }
-                    }
+                    },
+                )
+                val ready = state.input.isNotBlank() && !state.isSending
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape)
+                        .background(if (ready) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainer)
+                        .clickable(enabled = ready, onClickLabel = "Send", onClick = viewModel::sendQuestion),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.isSending) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send", modifier = Modifier.size(21.dp),
+                        tint = if (ready) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
@@ -163,7 +150,7 @@ fun AskAiScreen(
                     onClick = { showScopePicker = true },
                     label = {
                         Text(
-                            text = state.scopedPageTitle?.let { "Page: $it" } ?: "Pick a page tree…",
+                            text = state.scopedPageTitle?.let { it } ?: "One page…",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -203,29 +190,8 @@ fun AskAiScreen(
             }
 
             if (state.messages.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Outlined.AutoAwesome,
-                            contentDescription = null,
-                            modifier = Modifier.size(34.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text("Ask AI about your notes", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Answers are grounded in your notes with clickable sources.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    QuietNote("Ask your notes", "Answers come from your own pages, with links to where they were found.", icon = Icons.Outlined.AutoAwesome)
                 }
             } else {
                 LazyColumn(
@@ -323,25 +289,11 @@ fun AskAiScreen(
                                                     }
                                                     if (source.snippet.isNotBlank()) {
                                                         Spacer(Modifier.height(2.dp))
-                                                        Text(
-                                                            text = source.snippet,
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
+                                                        HighlightedSnippetText(source.snippet, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                                                     }
                                                 }
                                             }
                                         }
-                                    }
-
-                                    if (msg.model.isNotBlank()) {
-                                        Text(
-                                            text = "Model: ${msg.model}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
                                     }
                                 }
                             }

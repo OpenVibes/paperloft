@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -43,7 +45,8 @@ import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
+import com.openvibes.notessync.ui.components.TodoBox
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -56,6 +59,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.openvibes.notessync.ui.components.BarButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -122,6 +129,8 @@ fun BlockRow(
     onEditImage: (alt: String, url: String) -> Unit,
     onDeleteBlock: () -> Unit,
     onShowTable: () -> Unit = {},
+    /** Shown in an empty paragraph nobody is typing in. */
+    emptyHint: String = "",
 ) {
     when (block) {
         is MarkdownBlock.Divider -> {
@@ -478,13 +487,15 @@ fun BlockRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 4.dp)
+                    .height(IntrinsicSize.Min),
             ) {
                 Box(
                     modifier = Modifier
                         .width(3.dp)
-                        .height(26.dp)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
                 )
                 Spacer(Modifier.width(12.dp))
                 EditableBlockField(
@@ -592,12 +603,8 @@ fun BlockRow(
                     .padding(start = (block.depth * 20).dp, top = 1.dp, bottom = 1.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                Checkbox(
-                    checked = block.checked,
-                    onCheckedChange = { onToggleTodo() },
-                    modifier = Modifier.size(24.dp),
-                )
-                Spacer(Modifier.width(8.dp))
+                TodoBox(block.checked, onToggleTodo, Modifier.offset(x = (-3).dp))
+                Spacer(Modifier.width(5.dp))
                 EditableBlockField(
                     blockId = block.id,
                     text = block.text,
@@ -665,7 +672,7 @@ fun BlockRow(
             else EditableBlockField(
                 blockId = block.id,
                 text = block.text,
-                placeholder = if (isFocused) "Type '/' for commands" else "",
+                placeholder = if (isFocused) "Type / for blocks" else emptyHint,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
@@ -1047,56 +1054,43 @@ fun FormattingToolbar(
     onColor: (() -> Unit)? = null,
     onAttach: (() -> Unit)? = null,
 ) {
-    Surface(
-        tonalElevation = 2.dp,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column {
-            HorizontalDivider()
+    Column(modifier.fillMaxWidth()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onSlash) { Text("/") }
-                IconButton(onClick = onBold) { Icon(Icons.Outlined.FormatBold, contentDescription = "Bold") }
-                IconButton(onClick = onItalic) { Icon(Icons.Outlined.FormatItalic, contentDescription = "Italic") }
-                IconButton(onClick = onCode) { Icon(Icons.Outlined.Code, contentDescription = "Inline code") }
-                IconButton(onClick = onStrike) { Icon(Icons.Outlined.FormatStrikethrough, contentDescription = "Strikethrough") }
-                IconButton(onClick = onLink) { Icon(Icons.Outlined.Link, contentDescription = "Insert link") }
-                if (onHighlight != null) {
-                    IconButton(onClick = onHighlight) { Icon(Icons.Outlined.BorderColor, contentDescription = "Highlight") }
-                }
-                if (onColor != null) {
-                    IconButton(onClick = onColor) { Icon(Icons.Outlined.FormatColorText, contentDescription = "Text and background color") }
-                }
-                if (onAttach != null) {
-                    IconButton(onClick = onAttach) { Icon(Icons.Outlined.AttachFile, contentDescription = "Add image or PDF") }
-                }
-                IconButton(onClick = onCheckbox) { Icon(Icons.Outlined.CheckBox, contentDescription = "To-do checkbox") }
-                IconButton(onClick = onIndent) {
-                    Icon(Icons.AutoMirrored.Outlined.FormatIndentIncrease, contentDescription = "Indent")
-                }
-                IconButton(onClick = onOutdent) {
-                    Icon(Icons.AutoMirrored.Outlined.FormatIndentDecrease, contentDescription = "Outdent")
-                }
-                IconButton(onClick = onAi) {
-                    Icon(
-                        Icons.Outlined.AutoAwesome,
-                        contentDescription = "AI transform",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                IconButton(onClick = onDismissKeyboard) {
-                    Icon(Icons.Outlined.KeyboardHide, contentDescription = "Done editing")
-                }
+                Tool(Icons.Outlined.Add, "Insert", onSlash)
+                Tool(Icons.Outlined.CheckBox, "To-do", onCheckbox)
+                Tool(Icons.Outlined.AutoAwesome, "Rewrite with AI", onAi)
+                ToolGap()
+                Tool(Icons.Outlined.FormatBold, "Bold", onBold)
+                Tool(Icons.Outlined.FormatItalic, "Italic", onItalic)
+                Tool(Icons.Outlined.FormatStrikethrough, "Strikethrough", onStrike)
+                if (onHighlight != null) Tool(Icons.Outlined.BorderColor, "Highlight", onHighlight)
+                if (onColor != null) Tool(Icons.Outlined.FormatColorText, "Text and background color", onColor)
+                Tool(Icons.Outlined.Code, "Inline code", onCode)
+                Tool(Icons.Outlined.Link, "Insert link", onLink)
+                ToolGap()
+                Tool(Icons.AutoMirrored.Outlined.FormatIndentIncrease, "Indent", onIndent)
+                Tool(Icons.AutoMirrored.Outlined.FormatIndentDecrease, "Outdent", onOutdent)
+                if (onAttach != null) Tool(Icons.Outlined.AttachFile, "Add image or PDF", onAttach)
             }
+            // Always in reach, however far the tools are scrolled.
+            VerticalDivider(Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Tool(Icons.Outlined.KeyboardHide, "Done", onDismissKeyboard, Modifier.padding(horizontal = 4.dp))
         }
     }
 }
+
+@Composable
+private fun Tool(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    BarButton(icon, label, onClick, modifier, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+}
+
+@Composable
+private fun ToolGap() = VerticalDivider(Modifier.padding(horizontal = 6.dp).height(20.dp), color = MaterialTheme.colorScheme.outlineVariant)
 
 @Composable
 fun LinkInsertDialog(

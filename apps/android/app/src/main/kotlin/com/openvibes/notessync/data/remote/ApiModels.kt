@@ -93,9 +93,43 @@ data class TokenListResponse(
 )
 
 @Serializable
+data class WorkspaceDto(
+    val id: String,
+    val name: String,
+    val icon: String? = null,
+    @SerialName("sort_order") val sortOrder: Double,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+    val purged: Boolean = false,
+    val rev: Int,
+    val seq: Int,
+)
+
+@Serializable
+data class SyncWorkspaceChangeDto(
+    val id: String,
+    @SerialName("base_rev") val baseRev: Int,
+    val name: String,
+    val icon: String? = null,
+    @SerialName("sort_order") val sortOrder: Double,
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("updated_at") val updatedAt: String,
+    val purged: Boolean = false,
+)
+
+@Serializable
+data class SyncWorkspaceResultDto(
+    val id: String,
+    val status: String,
+    val workspace: WorkspaceDto? = null,
+    val error: String? = null,
+)
+
+@Serializable
 data class PageDto(
     val id: String,
     @SerialName("parent_id") val parentId: String? = null,
+    @SerialName("workspace_id") val workspaceId: String? = null,
     val title: String,
     val icon: String? = null,
     val cover: String? = null,
@@ -115,6 +149,7 @@ data class SyncChangeDto(
     val id: String,
     @SerialName("base_rev") val baseRev: Int,
     @SerialName("parent_id") val parentId: String? = null,
+    @SerialName("workspace_id") val workspaceId: String? = null,
     val title: String,
     val icon: String? = null,
     val cover: String? = null,
@@ -130,7 +165,8 @@ data class SyncChangeDto(
 @Serializable
 data class SyncPushRequest(
     @SerialName("device_id") val deviceId: String,
-    val changes: List<SyncChangeDto>,
+    val changes: List<SyncChangeDto> = emptyList(),
+    val workspaces: List<SyncWorkspaceChangeDto> = emptyList(),
 )
 
 @Serializable
@@ -146,6 +182,7 @@ data class SyncChangeResultDto(
 data class SyncPushResponse(
     val results: List<SyncChangeResultDto>,
     val cursor: Long,
+    @SerialName("workspace_results") val workspaceResults: List<SyncWorkspaceResultDto> = emptyList(),
 )
 
 @Serializable
@@ -153,6 +190,7 @@ data class SyncPullResponse(
     val pages: List<PageDto>,
     val cursor: Long,
     @SerialName("has_more") val hasMore: Boolean,
+    val workspaces: List<WorkspaceDto> = emptyList(),
 )
 
 @Serializable
@@ -266,3 +304,22 @@ data class NoteTaste(
 
 @Serializable
 data class NoteTasteRequest(val taste: String)
+
+/** An older version of a page, kept by the server (CONTRACT §6.4). `content` comes only when one version is asked for. */
+@Serializable
+data class PageRevision(
+    val rev: Int,
+    val title: String,
+    val icon: String? = null,
+    /** Who wrote it: `app`, `mcp`, `ai` or `api`. */
+    val source: String = "app",
+    @SerialName("created_at") val createdAt: String,
+    val chars: Int = 0,
+    val content: String? = null,
+)
+
+@Serializable
+data class PageRevisionsResponse(val revisions: List<PageRevision>)
+
+@Serializable
+data class PageRevisionResponse(val revision: PageRevision)

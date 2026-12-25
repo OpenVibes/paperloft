@@ -337,4 +337,18 @@ class ApiClientTest {
         }
         assertEquals(0, server.requestCount)
     }
+
+    @Test
+    fun readsOlderVersionsOfAPage() = runTest {
+        server.enqueue(MockResponse().setBody("""{"revisions":[{"rev":4,"title":"Trip","icon":null,"source":"mcp","created_at":"2026-12-26T01:00:00.000Z","chars":12}]}"""))
+        server.enqueue(MockResponse().setBody("""{"revision":{"rev":4,"title":"Trip","icon":null,"source":"mcp","created_at":"2026-12-26T01:00:00.000Z","chars":12,"content":"Pack a coat."}}"""))
+        val client = ApiClient(FakeSessionAccessor(server.url("/").toString().trimEnd('/'), "token", "refresh"))
+
+        val list = client.getRevisions("p1")
+        assertEquals(listOf(4), list.map { it.rev })
+        assertEquals("mcp", list.single().source)
+        assertEquals("Pack a coat.", client.getRevision("p1", 4).content)
+        assertEquals("/api/v1/pages/p1/revisions?limit=200", server.takeRequest().path)
+        assertEquals("/api/v1/pages/p1/revisions/4", server.takeRequest().path)
+    }
 }

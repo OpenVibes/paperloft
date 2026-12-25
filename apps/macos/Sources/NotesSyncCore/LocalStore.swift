@@ -35,7 +35,7 @@ public final class LocalStore: @unchecked Sendable {
     private var observers: [UUID: @Sendable (StoreChange) -> Void] = [:]
     public let path: String
 
-    public static let schemaVersion = 2
+    public static let schemaVersion = 3
 
     public init(path: String) throws {
         if path != ":memory:" {
@@ -70,10 +70,35 @@ public final class LocalStore: @unchecked Sendable {
         try db.exec("PRAGMA foreign_keys = ON")
         let version = try db.scalarInt("PRAGMA user_version")
         if version >= LocalStore.schemaVersion { return }
-        if version == 1 {
-            // 0.3.0 adds covers. Pull everything again: pages pulled before this version lost their cover.
+        if version == 1 || version == 2 {
+            // 0.3.0 added covers; 0.5.0 adds workspaces. Pull everything again once.
             try db.transaction {
-                try db.exec("ALTER TABLE pages ADD COLUMN cover TEXT")
+                let cols = Set((try? db.query("PRAGMA table_info(pages)", []) { $0.text(1) }) ?? [])
+                if !cols.contains("cover") {
+                    try db.exec("ALTER TABLE pages ADD COLUMN cover TEXT")
+                }
+                if !cols.contains("workspace_id") {
+                    try db.exec("ALTER TABLE pages ADD COLUMN workspace_id TEXT")
+                }
+                try db.exec("CREATE INDEX IF NOT EXISTS pages_workspace ON pages(workspace_id)")
+                try db.exec("""
+                    CREATE TABLE IF NOT EXISTS workspaces (
+                        id TEXT PRIMARY KEY NOT NULL,
+                        name TEXT NOT NULL DEFAULT '',
+                        icon TEXT,
+                        sort_order REAL NOT NULL DEFAULT 0,
+                        created_at INTEGER NOT NULL,
+                        updated_at INTEGER NOT NULL,
+                        purged INTEGER NOT NULL DEFAULT 0,
+                        rev INTEGER NOT NULL DEFAULT 0,
+                        seq INTEGER NOT NULL DEFAULT 0,
+                        base_rev INTEGER NOT NULL DEFAULT 0,
+                        dirty INTEGER NOT NULL DEFAULT 0,
+                        local_version INTEGER NOT NULL DEFAULT 0,
+                        sync_error TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS workspaces_dirty ON workspaces(dirty);
+                    """)
                 try db.exec("DELETE FROM kv WHERE key = 'cursor'")
                 try db.exec("PRAGMA user_version = \(LocalStore.schemaVersion)")
             }
@@ -85,6 +110,7 @@ public final class LocalStore: @unchecked Sendable {
                     n INTEGER PRIMARY KEY,
                     id TEXT NOT NULL UNIQUE,
                     parent_id TEXT,
+                    workspace_id TEXT,
                     title TEXT NOT NULL DEFAULT '',
                     icon TEXT,
                     content TEXT NOT NULL DEFAULT '',
@@ -103,7 +129,24 @@ public final class LocalStore: @unchecked Sendable {
                     sync_error TEXT
                 );
                 CREATE INDEX IF NOT EXISTS pages_parent ON pages(parent_id);
+                CREATE INDEX IF NOT EXISTS pages_workspace ON pages(workspace_id);
                 CREATE INDEX IF NOT EXISTS pages_dirty ON pages(dirty);
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL DEFAULT '',
+                    icon TEXT,
+                    sort_order REAL NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    purged INTEGER NOT NULL DEFAULT 0,
+                    rev INTEGER NOT NULL DEFAULT 0,
+                    seq INTEGER NOT NULL DEFAULT 0,
+                    base_rev INTEGER NOT NULL DEFAULT 0,
+                    dirty INTEGER NOT NULL DEFAULT 0,
+                    local_version INTEGER NOT NULL DEFAULT 0,
+                    sync_error TEXT
+                );
+                CREATE INDEX IF NOT EXISTS workspaces_dirty ON workspaces(dirty);
                 CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
                     title, content, content='pages', content_rowid='n',
                     tokenize='unicode61 remove_diacritics 2'
@@ -199,26 +242,38 @@ public final class LocalStore: @unchecked Sendable {
 
     private static let columns = """
         id, parent_id, title, icon, content, sort_order, is_favorite, created_at, updated_at, deleted_at, \
-        purged, rev, seq, base_rev, dirty, local_version, sync_error, cover
+        purged, rev, seq, base_rev, dirty, local_version, sync_error, cover, workspace_id
+        """
+
+    private static let workspaceColumns = """
+        id, name, icon, sort_order, created_at, updated_at, purged, rev, seq, base_rev, dirty, local_version, sync_error
         """
 
     private static func row(_ s: Statement) -> LocalPage {
         let page = Page(
-            id: s.text(0), parentId: s.optText(1), title: s.text(2), icon: s.optText(3), content: s.text(4),
+            id: s.text(0), parentId: s.optText(1), workspaceId: s.optText(18), title: s.text(2), icon: s.optText(3),
+            cover: s.optText(17), content: s.text(4),
             sortOrder: s.double(5), isFavorite: s.int(6) != 0, createdAt: Timestamp(millis: s.int(7)),
             updatedAt: Timestamp(millis: s.int(8)), deletedAt: s.optTimestamp(9), purged: s.int(10) != 0,
             rev: Int(s.int(11)), seq: Int(s.int(12)))
-        var p = page
-        p.cover = s.optText(17)
-        return LocalPage(page: p, baseRev: Int(s.int(13)), dirty: s.int(14) != 0, localVersion: Int(s.int(15)), syncError: s.optText(16))
+        return LocalPage(page: page, baseRev: Int(s.int(13)), dirty: s.int(14) != 0, localVersion: Int(s.int(15)), syncError: s.optText(16))
+    }
+
+    private static func workspaceRow(_ s: Statement) -> LocalWorkspace {
+        let ws = Workspace(
+            id: s.text(0), name: s.text(1), icon: s.optText(2), sortOrder: s.double(3),
+            createdAt: Timestamp(millis: s.int(4)), updatedAt: Timestamp(millis: s.int(5)),
+            purged: s.int(6) != 0, rev: Int(s.int(7)), seq: Int(s.int(8))
+        )
+        return LocalWorkspace(workspace: ws, baseRev: Int(s.int(9)), dirty: s.int(10) != 0, localVersion: Int(s.int(11)), syncError: s.optText(12))
     }
 
     private func upsert(_ lp: LocalPage) throws {
         let p = lp.page
         try db.run("""
-            INSERT INTO pages (\(LocalStore.columns)) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO pages (\(LocalStore.columns)) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
-              parent_id = excluded.parent_id, title = excluded.title, icon = excluded.icon,
+              parent_id = excluded.parent_id, workspace_id = excluded.workspace_id, title = excluded.title, icon = excluded.icon,
               content = excluded.content, sort_order = excluded.sort_order, is_favorite = excluded.is_favorite,
               created_at = excluded.created_at, updated_at = excluded.updated_at, deleted_at = excluded.deleted_at,
               purged = excluded.purged, rev = excluded.rev, seq = excluded.seq, base_rev = excluded.base_rev,
@@ -228,7 +283,24 @@ public final class LocalStore: @unchecked Sendable {
             .text(p.id), .opt(p.parentId), .text(p.title), .opt(p.icon), .text(p.content), .double(p.sortOrder),
             .bool(p.isFavorite), .int(p.createdAt.millis), .int(p.updatedAt.millis), .opt(p.deletedAt),
             .bool(p.purged), .int(Int64(p.rev)), .int(Int64(p.seq)), .int(Int64(lp.baseRev)), .bool(lp.dirty),
-            .int(Int64(lp.localVersion)), .opt(lp.syncError), .opt(p.cover),
+            .int(Int64(lp.localVersion)), .opt(lp.syncError), .opt(p.cover), .opt(p.workspaceId),
+        ])
+    }
+
+    private func upsertWorkspace(_ lw: LocalWorkspace) throws {
+        let w = lw.workspace
+        try db.run("""
+            INSERT INTO workspaces (\(LocalStore.workspaceColumns)) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET
+              name = excluded.name, icon = excluded.icon, sort_order = excluded.sort_order,
+              created_at = excluded.created_at, updated_at = excluded.updated_at, purged = excluded.purged,
+              rev = excluded.rev, seq = excluded.seq, base_rev = excluded.base_rev, dirty = excluded.dirty,
+              local_version = excluded.local_version, sync_error = excluded.sync_error
+            """, [
+            .text(w.id), .text(w.name), .opt(w.icon), .double(w.sortOrder),
+            .int(w.createdAt.millis), .int(w.updatedAt.millis), .bool(w.purged),
+            .int(Int64(w.rev)), .int(Int64(w.seq)), .int(Int64(lw.baseRev)),
+            .bool(lw.dirty), .int(Int64(lw.localVersion)), .opt(lw.syncError),
         ])
     }
 
@@ -274,7 +346,136 @@ public final class LocalStore: @unchecked Sendable {
     }
 
     public func pendingCount() -> Int {
-        lock.withLock { (try? db.scalarInt("SELECT COUNT(*) FROM pages WHERE dirty = 1")) ?? 0 }
+        lock.withLock {
+            let p = (try? db.scalarInt("SELECT COUNT(*) FROM pages WHERE dirty = 1")) ?? 0
+            let w = (try? db.scalarInt("SELECT COUNT(*) FROM workspaces WHERE dirty = 1")) ?? 0
+            return p + w
+        }
+    }
+
+    // MARK: Workspaces
+
+    public func allWorkspaces() -> [LocalWorkspace] {
+        lock.withLock {
+            (try? db.query("SELECT \(LocalStore.workspaceColumns) FROM workspaces ORDER BY sort_order, created_at, id", [], LocalStore.workspaceRow)) ?? []
+        }
+    }
+
+    public func liveWorkspaces() -> [LocalWorkspace] {
+        lock.withLock {
+            (try? db.query("SELECT \(LocalStore.workspaceColumns) FROM workspaces WHERE purged = 0 ORDER BY sort_order, created_at, id", [], LocalStore.workspaceRow)) ?? []
+        }
+    }
+
+    public func workspace(id: String) -> LocalWorkspace? {
+        lock.withLock {
+            try? db.query("SELECT \(LocalStore.workspaceColumns) FROM workspaces WHERE id = ?", [.text(id)], LocalStore.workspaceRow).first
+        }
+    }
+
+    public func dirtyWorkspaces() -> [LocalWorkspace] {
+        lock.withLock {
+            (try? db.query("SELECT \(LocalStore.workspaceColumns) FROM workspaces WHERE dirty = 1 ORDER BY sort_order, created_at, id", [], LocalStore.workspaceRow)) ?? []
+        }
+    }
+
+    @discardableResult
+    public func createWorkspace(
+        id: String = Page.newID(), name: String, icon: String? = nil, sortOrder: Double? = nil, createdAt: Timestamp = .now
+    ) -> LocalWorkspace {
+        let lw: LocalWorkspace = lock.withLock {
+            let existing = (try? db.query("SELECT sort_order FROM workspaces WHERE purged = 0 ORDER BY sort_order", []) { $0.double(0) }) ?? []
+            let order = sortOrder ?? SortOrder.after(existing.last)
+            let cleanName = String(name.trimmingCharacters(in: .whitespaces).prefix(120))
+            let ws = Workspace(id: id, name: cleanName.isEmpty ? "Untitled" : cleanName, icon: icon, sortOrder: order,
+                               createdAt: createdAt, updatedAt: createdAt, purged: false, rev: 0, seq: 0)
+            let lw = LocalWorkspace(workspace: ws, baseRev: 0, dirty: true, localVersion: 1)
+            try? upsertWorkspace(lw)
+            return lw
+        }
+        notify(StoreChange(source: .local, pageIDs: []))
+        return lw
+    }
+
+    @discardableResult
+    public func updateWorkspace(id: String, now: Timestamp = .now, _ mutate: (inout Workspace) -> Void) -> LocalWorkspace? {
+        let result: LocalWorkspace? = lock.withLock {
+            guard var lw = workspace(id: id), !lw.workspace.purged else { return nil }
+            let before = lw.workspace
+            mutate(&lw.workspace)
+            lw.workspace.id = before.id
+            guard lw.workspace != before else { return lw }
+            lw.workspace.updatedAt = max(now, before.updatedAt)
+            lw.dirty = true
+            lw.localVersion += 1
+            try? upsertWorkspace(lw)
+            return lw
+        }
+        if result != nil { notify(StoreChange(source: .local, pageIDs: [])) }
+        return result
+    }
+
+    @discardableResult
+    public func renameWorkspace(id: String, to name: String) -> LocalWorkspace? {
+        let clean = String(name.trimmingCharacters(in: .whitespaces).prefix(120))
+        guard !clean.isEmpty else { return workspace(id: id) }
+        return updateWorkspace(id: id) { $0.name = clean }
+    }
+
+    @discardableResult
+    public func setWorkspaceIcon(id: String, _ icon: String?) -> LocalWorkspace? {
+        updateWorkspace(id: id) { $0.icon = icon }
+    }
+
+    @discardableResult
+    public func moveWorkspace(id: String, before beforeID: String? = nil) -> Bool {
+        let order: Double? = lock.withLock {
+            guard workspace(id: id) != nil else { return nil }
+            let siblings = (try? db.query(
+                "SELECT id, sort_order FROM workspaces WHERE purged = 0 AND id != ? ORDER BY sort_order, created_at, id",
+                [.text(id)]) { ($0.text(0), $0.double(1)) }) ?? []
+            if let beforeID, let idx = siblings.firstIndex(where: { $0.0 == beforeID }) {
+                let next = siblings[idx].1
+                let prev = idx > 0 ? siblings[idx - 1].1 : nil
+                return SortOrder.between(prev, next)
+            }
+            return SortOrder.after(siblings.last?.1)
+        }
+        guard let order else { return false }
+        updateWorkspace(id: id) { $0.sortOrder = order }
+        return true
+    }
+
+    /// Deletes a workspace safely: never deletes or trashes pages; moves them back to Open (`workspace_id = nil`).
+    public func deleteWorkspace(id: String) {
+        var touched: Set<String> = []
+        lock.withLock {
+            try? db.transaction {
+                guard var lw = workspace(id: id) else { return }
+                let now = Timestamp.now
+                let pagesInWs = (try? db.query("SELECT \(LocalStore.columns) FROM pages WHERE workspace_id = ? AND purged = 0", [.text(id)], LocalStore.row)) ?? []
+                for var lp in pagesInWs {
+                    lp.page.workspaceId = nil
+                    lp.page.updatedAt = max(now, lp.page.updatedAt)
+                    lp.dirty = true
+                    lp.localVersion += 1
+                    try? upsert(lp)
+                    touched.insert(lp.id)
+                }
+                if lw.baseRev == 0 && lw.workspace.rev == 0 {
+                    try? db.run("DELETE FROM workspaces WHERE id = ?", [.text(id)])
+                } else {
+                    lw.workspace.purged = true
+                    lw.workspace.name = ""
+                    lw.workspace.icon = nil
+                    lw.workspace.updatedAt = max(now, lw.workspace.updatedAt)
+                    lw.dirty = true
+                    lw.localVersion += 1
+                    try? upsertWorkspace(lw)
+                }
+            }
+        }
+        notify(StoreChange(source: .local, pageIDs: touched))
     }
 
     public func conflictCount() -> Int {
@@ -304,13 +505,28 @@ public final class LocalStore: @unchecked Sendable {
 
     // MARK: Local edits
 
-    private func siblingSortOrders(parent: String?, excluding: String? = nil) -> [Double] {
+    private func rootWorkspaceLocked(of pageID: String?) -> String? {
+        var cur = pageID
+        var ws: String? = nil
+        var n = 0
+        while let c = cur, n < 64, let p = page(id: c) {
+            ws = p.page.workspaceId
+            cur = p.page.parentId
+            n += 1
+        }
+        return ws
+    }
+
+    private func siblingSortOrders(parent: String?, workspace: String? = nil, excluding: String? = nil) -> [Double] {
         let rows: [Double]
         if let parent {
             rows = (try? db.query("SELECT sort_order FROM pages WHERE parent_id = ? AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order",
                                   [.text(parent), .text(excluding ?? "")]) { $0.double(0) }) ?? []
+        } else if let workspace {
+            rows = (try? db.query("SELECT sort_order FROM pages WHERE parent_id IS NULL AND workspace_id = ? AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order",
+                                  [.text(workspace), .text(excluding ?? "")]) { $0.double(0) }) ?? []
         } else {
-            rows = (try? db.query("SELECT sort_order FROM pages WHERE parent_id IS NULL AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order",
+            rows = (try? db.query("SELECT sort_order FROM pages WHERE parent_id IS NULL AND workspace_id IS NULL AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order",
                                   [.text(excluding ?? "")]) { $0.double(0) }) ?? []
         }
         return rows
@@ -318,12 +534,13 @@ public final class LocalStore: @unchecked Sendable {
 
     @discardableResult
     public func createPage(
-        id: String = Page.newID(), parentId: String? = nil, title: String = "", icon: String? = nil,
+        id: String = Page.newID(), parentId: String? = nil, workspaceId: String? = nil, title: String = "", icon: String? = nil,
         content: String = "", sortOrder: Double? = nil, createdAt: Timestamp = .now
     ) -> LocalPage {
         let lp: LocalPage = lock.withLock {
-            let order = sortOrder ?? ((siblingSortOrders(parent: parentId).last ?? 0) + SortOrder.step)
-            let page = Page(id: id, parentId: parentId, title: title, icon: icon, content: content, sortOrder: order,
+            let effWS = parentId != nil ? rootWorkspaceLocked(of: parentId) : workspaceId
+            let order = sortOrder ?? ((siblingSortOrders(parent: parentId, workspace: effWS).last ?? 0) + SortOrder.step)
+            let page = Page(id: id, parentId: parentId, workspaceId: effWS, title: title, icon: icon, content: content, sortOrder: order,
                             createdAt: createdAt, updatedAt: createdAt, rev: 0, seq: 0)
             let lp = LocalPage(page: page, baseRev: 0, dirty: true, localVersion: 1)
             try? upsert(lp)
@@ -437,21 +654,44 @@ public final class LocalStore: @unchecked Sendable {
         notify(StoreChange(source: .local, pageIDs: touched))
     }
 
-    /// Moves `id` under `newParent`, before `beforeSibling` (nil = last). Refuses cycles. Returns false
-    /// when nothing happened.
+    /// Moves `id` under `newParent` (or top level in `workspaceId`; nil = Open), before `beforeSibling` (nil = last).
+    /// Refuses cycles. Returns false when nothing happened.
     @discardableResult
     public func move(id: String, toParent newParent: String?, before beforeSibling: String? = nil) -> Bool {
+        let targetWS: String? = lock.withLock {
+            guard let existing = page(id: id) else { return nil }
+            if let np = newParent { return rootWorkspaceLocked(of: np) }
+            return existing.page.workspaceId
+        }
+        return move(id: id, toParent: newParent, workspaceId: targetWS, before: beforeSibling)
+    }
+
+    @discardableResult
+    public func move(id: String, toParent newParent: String?, workspaceId: String?, before beforeSibling: String? = nil) -> Bool {
+        var resolvedWS: String? = workspaceId
         let order: Double? = lock.withLock {
             guard page(id: id) != nil else { return nil }
             if let np = newParent {
                 if np == id || descendantIDsLocked(of: id).contains(np) { return nil }
                 guard page(id: np) != nil else { return nil }
+                resolvedWS = rootWorkspaceLocked(of: np)
+            } else if let ws = resolvedWS, workspace(id: ws)?.workspace.purged != false {
+                resolvedWS = nil
             }
-            let siblings = (try? db.query(
-                newParent == nil
-                    ? "SELECT id, sort_order FROM pages WHERE parent_id IS NULL AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order, created_at, id"
-                    : "SELECT id, sort_order FROM pages WHERE parent_id = ? AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order, created_at, id",
-                newParent == nil ? [.text(id)] : [.text(newParent!), .text(id)]) { ($0.text(0), $0.double(1)) }) ?? []
+            let siblings: [(String, Double)]
+            if let np = newParent {
+                siblings = (try? db.query(
+                    "SELECT id, sort_order FROM pages WHERE parent_id = ? AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order, created_at, id",
+                    [.text(np), .text(id)]) { ($0.text(0), $0.double(1)) }) ?? []
+            } else if let ws = resolvedWS {
+                siblings = (try? db.query(
+                    "SELECT id, sort_order FROM pages WHERE parent_id IS NULL AND workspace_id = ? AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order, created_at, id",
+                    [.text(ws), .text(id)]) { ($0.text(0), $0.double(1)) }) ?? []
+            } else {
+                siblings = (try? db.query(
+                    "SELECT id, sort_order FROM pages WHERE parent_id IS NULL AND workspace_id IS NULL AND purged = 0 AND deleted_at IS NULL AND id != ? ORDER BY sort_order, created_at, id",
+                    [.text(id)]) { ($0.text(0), $0.double(1)) }) ?? []
+            }
             if let beforeSibling, let idx = siblings.firstIndex(where: { $0.0 == beforeSibling }) {
                 let next = siblings[idx].1
                 let prev = idx > 0 ? siblings[idx - 1].1 : nil
@@ -462,6 +702,7 @@ public final class LocalStore: @unchecked Sendable {
         guard let order else { return false }
         update(id: id) {
             $0.parentId = newParent
+            $0.workspaceId = resolvedWS
             $0.sortOrder = order
         }
         return true
@@ -476,22 +717,22 @@ public final class LocalStore: @unchecked Sendable {
             let all = allPages().filter { !$0.page.purged && $0.page.deletedAt == nil }
             var byParent: [String: [LocalPage]] = [:]
             for p in all { if let pid = p.page.parentId { byParent[pid, default: []].append(p) } }
-            func copy(_ p: LocalPage, parent: String?, title: String, sort: Double) -> LocalPage {
+            func copy(_ p: LocalPage, parent: String?, workspace: String?, title: String, sort: Double) -> LocalPage {
                 let now = Timestamp.now
-                let page = Page(parentId: parent, title: title, icon: p.page.icon, cover: p.page.cover, content: p.page.content, sortOrder: sort,
+                let page = Page(parentId: parent, workspaceId: workspace, title: title, icon: p.page.icon, cover: p.page.cover, content: p.page.content, sortOrder: sort,
                                 isFavorite: false, createdAt: now, updatedAt: now)
                 let lp = LocalPage(page: page, baseRev: 0, dirty: true, localVersion: 1)
                 try? upsert(lp)
                 created.append(page.id)
                 for child in (byParent[p.page.id] ?? []).sorted(by: { $0.page.sortOrder < $1.page.sortOrder }) {
-                    _ = copy(child, parent: page.id, title: child.page.title, sort: child.page.sortOrder)
+                    _ = copy(child, parent: page.id, workspace: workspace, title: child.page.title, sort: child.page.sortOrder)
                 }
                 return lp
             }
-            let siblings = siblingSortOrders(parent: src.page.parentId)
+            let siblings = siblingSortOrders(parent: src.page.parentId, workspace: src.page.workspaceId)
             let after = SortOrder.between(src.page.sortOrder, siblings.first(where: { $0 > src.page.sortOrder }))
             let title = src.page.title.isEmpty ? "" : src.page.title + " (copy)"
-            return copy(src, parent: src.page.parentId, title: title, sort: after)
+            return copy(src, parent: src.page.parentId, workspace: src.page.workspaceId, title: title, sort: after)
         }
         if root != nil { notify(StoreChange(source: .local, pageIDs: Set(created))) }
         return root
@@ -569,11 +810,68 @@ public final class LocalStore: @unchecked Sendable {
         notify(StoreChange(source: .sync, pageIDs: [id]))
     }
 
+    @discardableResult
+    public func applyWorkspacePushResult(_ result: WorkspacePushResult, pushedVersion: Int) -> PushApplyOutcome {
+        let outcome: PushApplyOutcome = lock.withLock {
+            var outcome = PushApplyOutcome.ignored
+            try? db.transaction {
+                guard var local = workspace(id: result.id) else { return }
+                switch result.status {
+                case .applied, .merged, .conflict:
+                    guard let sw = result.workspace else { return }
+                    if sw.purged {
+                        try db.run("DELETE FROM workspaces WHERE id = ?", [.text(sw.id)])
+                        try db.run("UPDATE pages SET workspace_id = NULL WHERE workspace_id = ?", [.text(sw.id)])
+                        outcome = .removed
+                        return
+                    }
+                    if local.localVersion == pushedVersion {
+                        local.workspace = sw
+                        local.baseRev = sw.rev
+                        local.dirty = false
+                        local.syncError = nil
+                        outcome = .adopted
+                    } else {
+                        local.baseRev = sw.rev
+                        local.workspace.rev = sw.rev
+                        local.workspace.seq = sw.seq
+                        local.dirty = true
+                        outcome = .keptLocalEdits
+                    }
+                    try upsertWorkspace(local)
+                case .rejected:
+                    local.syncError = result.error ?? "The server rejected this workspace."
+                    if local.localVersion == pushedVersion { local.dirty = false }
+                    try upsertWorkspace(local)
+                    outcome = .rejected
+                }
+            }
+            return outcome
+        }
+        notify(StoreChange(source: .sync, pageIDs: []))
+        return outcome
+    }
+
     /// Step 2 of §5.4: merge a pulled batch and save the cursor, atomically.
-    public func applyPulled(_ pages: [Page], cursor newCursor: Int) {
+    public func applyPulled(_ pages: [Page], workspaces: [Workspace] = [], cursor newCursor: Int) {
         var touched: Set<String> = []
+        var wsChanged = false
         lock.withLock {
             try? db.transaction {
+                for sw in workspaces {
+                    wsChanged = true
+                    if sw.purged {
+                        try db.run("DELETE FROM workspaces WHERE id = ?", [.text(sw.id)])
+                        try db.run("UPDATE pages SET workspace_id = NULL WHERE workspace_id = ?", [.text(sw.id)])
+                        continue
+                    }
+                    if let local = workspace(id: sw.id) {
+                        if local.dirty { continue }
+                        try upsertWorkspace(LocalWorkspace(workspace: sw, baseRev: sw.rev, dirty: false, localVersion: local.localVersion, syncError: nil))
+                    } else {
+                        try upsertWorkspace(LocalWorkspace(workspace: sw, baseRev: sw.rev))
+                    }
+                }
                 for sp in pages {
                     touched.insert(sp.id)
                     if sp.purged {
@@ -591,7 +889,7 @@ public final class LocalStore: @unchecked Sendable {
                 if newCursor > cursor { cursor = newCursor }
             }
         }
-        if !touched.isEmpty { notify(StoreChange(source: .sync, pageIDs: touched)) }
+        if !touched.isEmpty || wsChanged { notify(StoreChange(source: .sync, pageIDs: touched)) }
     }
 
     /// Log out: drop every page and the sync position. Keeps the device id and server URL.
@@ -599,6 +897,7 @@ public final class LocalStore: @unchecked Sendable {
         lock.withLock {
             try? db.transaction {
                 try db.run("DELETE FROM pages")
+                try db.run("DELETE FROM workspaces")
                 try db.run("DELETE FROM kv WHERE key IN ('cursor', 'last_sync', 'username')")
                 try db.run("INSERT INTO pages_fts(pages_fts) VALUES ('rebuild')")
             }

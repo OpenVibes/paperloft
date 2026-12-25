@@ -45,6 +45,9 @@ data class PageEntity(
     /** The banner across the top of the page (see [com.openvibes.notessync.ui.components.Cover]). */
     @ColumnInfo(name = "cover")
     val cover: String? = null,
+    /** Workspace UUID; null means the page lives in Open. */
+    @ColumnInfo(name = "workspace_id", index = true)
+    val workspaceId: String? = null,
 )
 
 @Fts4(contentEntity = PageEntity::class)

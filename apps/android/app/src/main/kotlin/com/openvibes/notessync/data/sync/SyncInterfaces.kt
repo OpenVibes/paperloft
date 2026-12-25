@@ -1,6 +1,7 @@
 package com.openvibes.notessync.data.sync
 
 import com.openvibes.notessync.data.local.PageEntity
+import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.remote.SyncPullResponse
 import com.openvibes.notessync.data.remote.SyncPushRequest
 import com.openvibes.notessync.data.remote.SyncPushResponse
@@ -13,6 +14,12 @@ interface PageSyncStore {
     suspend fun deleteById(id: String)
     suspend fun countDirty(): Int
     suspend fun countConflicts(): Int
+
+    suspend fun getDirtyWorkspaces(): List<WorkspaceEntity> = emptyList()
+    suspend fun getWorkspaceById(id: String): WorkspaceEntity? = null
+    suspend fun upsertWorkspace(workspace: WorkspaceEntity) {}
+    suspend fun deleteWorkspaceById(id: String) {}
+    suspend fun clearWorkspaceFromPages(workspaceId: String) {}
 }
 
 interface SyncRemoteApi {

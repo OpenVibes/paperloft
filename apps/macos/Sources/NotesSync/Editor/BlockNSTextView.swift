@@ -16,7 +16,18 @@ class BlockNSTextView: NSTextView {
     /// Last height SwiftUI measured at a real width.
     var lastHeight: CGFloat = 24
 
-    override var undoManager: UndoManager? { editor?.undoManager ?? super.undoManager }
+    // Undo is the app's (`UndoStack`). Typing is recorded by NSTextView even with `allowsUndo` off, so it
+    // gets an undo manager that remembers nothing.
+    private static let noUndo: UndoManager = {
+        let u = UndoManager()
+        u.disableUndoRegistration()
+        return u
+    }()
+
+    override var undoManager: UndoManager? { Self.noUndo }
+
+    @objc func undo(_ sender: Any?) { editor?.onUndo?() }
+    @objc func redo(_ sender: Any?) { editor?.onRedo?() }
 
     static func make() -> BlockNSTextView {
         withTextContainer { BlockNSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 24), textContainer: $0) }
@@ -35,7 +46,7 @@ class BlockNSTextView: NSTextView {
         let tv = withExtendedLifetime(storage) { make(container) }
         tv.isRichText = false
         tv.importsGraphics = false
-        tv.allowsUndo = true
+        tv.allowsUndo = false
         tv.drawsBackground = false
         tv.isVerticallyResizable = false
         tv.isHorizontallyResizable = false

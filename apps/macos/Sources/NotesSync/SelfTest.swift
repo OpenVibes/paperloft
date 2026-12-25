@@ -168,7 +168,7 @@ enum SelfTest {
             let before = model.editor.blocks.count
             command(#selector(NSResponder.insertNewline(_:)))
             await settle()
-            model.editor.undoManager.undo()
+            model.editor.undoStack.undo()
             await settle()
             check("undo restores block structure", model.editor.blocks.count == before, "\(model.editor.blocks.count) vs \(before)")
 
@@ -193,11 +193,166 @@ enum SelfTest {
             let lp = model.store.page(id: pageID)!
             check("page is dirty with a bumped local_version", lp.dirty && lp.localVersion > 5, "v\(lp.localVersion)")
 
+            await runUndo(model, check: { check($0, $1, $2()) }, settle: settle)
             await runCover(model, check: { check($0, $1, $2()) }, settle: settle)
+            // Workspaces: create, move Open -> A -> B -> Open, delete safely
+            let wsA = model.newWorkspace(name: "Work", icon: "💼")
+            let wsB = model.newWorkspace(name: "Home", icon: "🏠")
+            let wp = model.newPage(workspace: nil, title: "Movable")
+            check("new page in Personal has nil workspace", model.tree.effectiveWorkspaceId(of: wp) == nil)
+            model.movePage(wp, toParent: nil, workspace: wsA)
+            check("page moved into workspace A", model.tree.effectiveWorkspaceId(of: wp) == wsA)
+            model.movePage(wp, toParent: nil, workspace: wsB)
+            check("page moved from A to B", model.tree.effectiveWorkspaceId(of: wp) == wsB)
+            model.deleteWorkspace(wsB)
+            check("deleting workspace returns page to Personal safely", model.tree.effectiveWorkspaceId(of: wp) == nil && model.tree.isLive(wp))
+            model.deleteWorkspace(wsA)
+            model.moveToTrash(wp)
             print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
             fflush(stdout)
             exit(failures == 0 ? 0 : 1)
         }
+    }
+
+    /// ⌘Z, ⇧⌘Z and ⌘⌫ through the real menu items, in the text and in the sidebar.
+    @MainActor
+    private static func runUndo(_ model: AppModel, check: (String, Bool, @autoclosure () -> String) -> Void,
+                                settle: @MainActor (Int) async -> Void) async {
+        @MainActor func menu(_ key: String, _ mask: NSEvent.ModifierFlags = .command) async {
+            for m in NSApp.mainMenu?.items.compactMap(\.submenu) ?? [] {
+                m.update()
+                if let i = m.items.firstIndex(where: { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == mask }) {
+                    if !m.items[i].isEnabled { print("FAIL menu item \(m.items[i].title) is off") }
+                    m.performActionForItem(at: i)
+                    await settle(350)
+                    return
+                }
+            }
+            check("there is a menu item for \(key)", false, "")
+        }
+        @MainActor func focused() -> BlockNSTextView? { AppDelegate.focusedText as? BlockNSTextView }
+        @MainActor func type(_ s: String) { for ch in s { if let tv = focused() { tv.insertText(String(ch), replacementRange: tv.selectedRange()) } } }
+        @MainActor func text(_ id: String) -> String { model.store.page(id: id)?.page.content ?? "<missing>" }
+        @MainActor func page(_ id: String) -> Page? { model.store.page(id: id)?.page }
+        let undoItems = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).filter { $0.keyEquivalent == "z" }.count
+        check("one Undo and one Redo in the menus", undoItems == 2, "\(String(describing: undoItems))")
+
+        let a = model.newPage(title: "")
+        await settle(500)
+        type("Alpha")
+        await settle(200)
+        focused()?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(300)
+        type("hello world")
+        await settle(200)
+        check("typed", text(a) == "hello world\n", text(a).debugDescription)
+        await menu("z")
+        check("Undo takes back typing", text(a).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && focused()?.string == "", "\(text(a).debugDescription) \(focused()?.string ?? "-")")
+        await menu("z", [.command, .shift])
+        check("Redo types it again", text(a) == "hello world\n" && focused()?.string == "hello world", text(a).debugDescription)
+        check("the caret is after the text", focused()?.selectedRange().location == 11, "\(String(describing: focused()?.selectedRange()))")
+
+        // A pause makes a new step; deleting is its own step.
+        await settle(1900)
+        type(" again")
+        await settle(200)
+        focused()?.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        focused()?.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+        await settle(200)
+        check("deleted two letters", text(a) == "hello world aga\n", text(a).debugDescription)
+        await menu("z")
+        check("Undo brings the deleted letters back", text(a) == "hello world again\n", text(a).debugDescription)
+        await menu("z")
+        check("Undo stops at the pause", text(a) == "hello world\n", text(a).debugDescription)
+
+        // Syncing the same text back must not cost the history; another device's text must.
+        if var p = page(a) { p.rev += 1; model.store.applyPulled([p], cursor: 900) }
+        await settle(300)
+        await menu("z")
+        check("Undo still works after a sync", text(a).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text(a).debugDescription)
+        await menu("z", [.command, .shift])
+
+        // Another page, then back through the history.
+        let b = model.newPage(title: "Beta")
+        await settle(500)
+        focused()?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await settle(300)
+        type("second page")
+        await settle(200)
+        await menu("z")
+        check("Undo on the second page", text(b).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text(a) == "hello world\n", text(b).debugDescription)
+        await menu("z")
+        check("Undo goes back to the page it belongs to", model.currentPageID == a && text(a).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(model.currentPageID == a) \(text(a).debugDescription)")
+        await menu("z")
+        check("Undo takes back the title", page(a)?.title == "" && model.editor.title == "", page(a)?.title ?? "-")
+        await menu("z", [.command, .shift])
+        await menu("z", [.command, .shift])
+        check("Redo brings title and text back", page(a)?.title == "Alpha" && text(a) == "hello world\n", "\(page(a)?.title ?? "-") \(text(a).debugDescription)")
+
+        // ⌘⌫ in text deletes the line, elsewhere the page.
+        model.editor.focusEnd()
+        await settle(300)
+        await menu("\u{8}")
+        check("⌘⌫ in text deletes the line, not the page", model.tree.isLive(a) && focused()?.string == "", "\(model.tree.isLive(a)) \(focused()?.string ?? "-")")
+        await menu("z")
+        check("and Undo brings the line back", text(a) == "hello world\n", text(a).debugDescription)
+        model.leaveText()
+        check("a click in the sidebar takes the caret out of the text", AppDelegate.focusedText == nil, "")
+        await menu("\u{8}")
+        check("⌘⌫ moves the page to the Trash", !model.tree.isLive(a) && page(a)?.deletedAt != nil && model.currentPageID != a, "")
+        await menu("z")
+        check("Undo brings the page back and opens it", model.tree.isLive(a) && model.currentPageID == a, "\(model.tree.isLive(a)) \(String(describing: model.currentPageID))")
+        await menu("z", [.command, .shift])
+        check("Redo deletes it again", !model.tree.isLive(a), "")
+        await menu("z")
+
+        // Sidebar: move, rename, icon, workspaces.
+        let ws = model.newWorkspace(name: "Work", icon: "💼")
+        model.movePage(b, toParent: nil, workspace: ws)
+        model.rename(b, to: "Gamma")
+        model.setIcon(b, "🌿")
+        await menu("z")
+        check("Undo a new icon", page(b)?.icon == nil && page(b)?.title == "Gamma", "")
+        await menu("z")
+        check("Undo a rename", page(b)?.title == "Beta", page(b)?.title ?? "-")
+        await menu("z")
+        check("Undo a move", page(b)?.workspaceId == nil, "")
+        await menu("z", [.command, .shift])
+        check("Redo the move", page(b)?.workspaceId == ws, "")
+        model.deleteWorkspace(ws)
+        check("the workspace is gone", page(b)?.workspaceId == nil && model.tree.workspaces.isEmpty, "")
+        await menu("z")
+        let back = model.tree.workspaces.first
+        check("Undo brings a workspace back with its pages", back?.workspace.name == "Work" && back?.workspace.icon == "💼" && page(b)?.workspaceId == back?.id, "")
+        await menu("z")
+        check("Undo reaches past it", page(b)?.workspaceId == nil && model.tree.workspaces.count == 1, "")
+        await menu("z", [.command, .shift])
+        check("Redo moves into the new workspace", page(b)?.workspaceId == back?.id, "")
+        if let id = back?.id { model.deleteWorkspace(id) }
+
+        // Restoring an old version is one step.
+        model.open(a)
+        await settle(300)
+        model.editor.replacePage(with: "# Old\n\nversion\n", undoName: "Restore Version")
+        check("an old version can be put back", text(a) == "# Old\n\nversion\n", text(a).debugDescription)
+        await menu("z")
+        check("and undone", text(a) == "hello world\n", text(a).debugDescription)
+
+        // Another device changed the page: undo must not overwrite that.
+        model.editor.focusEnd()
+        await settle(300)
+        type("!")
+        await settle(200)
+        if var p = page(a) {
+            p.content = "from the phone\n"; p.rev += 5
+            model.store.update(id: a) { $0.content = "from the phone\n" }
+            model.editor.storeChanged(model.store.page(id: a)!)
+        }
+        await settle(200)
+        await menu("z")
+        check("Undo never overwrites another device's text", text(a) == "from the phone\n", text(a).debugDescription)
+        model.moveToTrash(a); model.moveToTrash(b)
+        model.editor.undoStack.removeAll()
     }
 
     /// Tables: selecting, highlighting, copying, typing and undo in real cells, with real mouse events.
@@ -213,8 +368,6 @@ enum SelfTest {
             guard let menu = NSApp.mainMenu?.items.compactMap(\.submenu).first(where: { m in m.items.contains { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == flags } }),
                   let i = menu.items.firstIndex(where: { $0.keyEquivalent == key && $0.keyEquivalentModifierMask == flags }) else { print("FAIL no menu item \(key)"); return }
             menu.update()
-            // The menus only work for the app in front.
-            if AppDelegate.quiet { (NSApp.windows.first { $0.isVisible && $0.canBecomeMain }?.firstResponder as? TableCellNSTextView)?.undo(nil); return }
             if !menu.items[i].isEnabled { print("FAIL menu item \(menu.items[i].title) is off") }
             menu.performActionForItem(at: i)
         }
@@ -260,10 +413,10 @@ enum SelfTest {
         check("highlighting a cell is saved", grid()?.rows[0][1] == "==Watchkeep ✅==", "\(grid()?.rows ?? [])")
         let bg = name.textStorage?.attribute(.backgroundColor, at: 3, effectiveRange: nil) as? NSColor
         check("the highlight is drawn", bg == Theme.noteBackground(.yellow), "\(String(describing: bg))")
-        editor.undoManager.undo()
+        editor.undoStack.undo()
         await settle(250)
         check("undo removes the highlight", grid()?.rows[0][1] == "Watchkeep ✅" && name.string == "Watchkeep ✅", "\(grid()?.rows ?? []) \(name.string)")
-        editor.undoManager.redo()
+        editor.undoStack.redo()
         await settle(250)
         check("redo brings it back", grid()?.rows[0][1] == "==Watchkeep ✅==", "\(grid()?.rows ?? [])")
 
@@ -283,7 +436,7 @@ enum SelfTest {
         name.applyColor(.red, background: false)
         await settle(250)
         check("coloring selected cells", grid()?.rows[1][1] == "[Voxdrop]{.red}", "\(grid()?.rows ?? [])")
-        editor.undoManager.undo()
+        editor.undoStack.undo()
         await settle(250)
         check("one undo takes back all the cells", grid()?.rows == [["1", "Watchkeep ✅", "Keeps things → up"], ["2", "Voxdrop", "Voice memo"]], "\(grid()?.rows ?? [])")
         name.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
@@ -296,7 +449,7 @@ enum SelfTest {
         check("saved table still has 3 columns", Markdown.parse(model.store.page(id: pageID)?.page.content ?? "").first { $0.kind == .table }.flatMap { MarkdownTable.parse($0.text) }?.columnCount == 3, "")
         edit("z")
         await settle(250)
-        check("undo takes back the typing", vox.string == "Voxdrop" && grid()?.rows[1][1] == "Voxdrop", "\(vox.string.debugDescription) \(grid()?.rows ?? []) \(editor.undoManager.undoMenuItemTitle)")
+        check("undo takes back the typing", vox.string == "Voxdrop" && grid()?.rows[1][1] == "Voxdrop", "\(vox.string.debugDescription) \(grid()?.rows ?? [])")
 
         // Keyboard
         name.controller?.focus(vox.cell)
@@ -315,7 +468,7 @@ enum SelfTest {
         cell(-1, 0)?.controller?.clearCells()
         await settle(300)
         check("Delete empties the selected cells", grid()?.rows.allSatisfy { $0 == ["", "", ""] } == true && grid()?.header == ["", "", ""], "\(String(describing: grid()))")
-        editor.undoManager.undo()
+        editor.undoStack.undo()
         await settle(300)
         check("and undo brings them back", grid()?.rows[0] == ["1", "Watchkeep ✅", "Keeps things → up"], "\(grid()?.rows ?? [])")
         if let t = editor.blocks.first(where: { $0.kind == .table }) { editor.deleteBlock(t.id) }
@@ -374,7 +527,7 @@ enum SelfTest {
         g.mouseUp(with: event(.leftMouseUp, NSPoint(x: last.x - before[2] + 90, y: 12)))
         await settle(300)
         check("a narrow column wraps its text", g.size.height > h + 30 && abs(g.frame.height - g.size.height) < 1, "\(h) \(g.size) \(g.frame)")
-        editor.undoManager.undo()
+        editor.undoStack.undo()
         await settle(300)
         check("undo takes back one resize", table()?.widths.last == Int(before[2]) && abs(g.size.height - h) < 1, "\(table()?.widths ?? []) \(g.size)")
         g.mouseDown(with: event(.leftMouseDown, NSPoint(x: g.xs[1], y: 12), clicks: 2))

@@ -68,7 +68,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.res.ResourcesCompat
+import com.openvibes.notessync.R
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -192,17 +195,20 @@ fun MarkdownTable.withoutColumnWidths(): MarkdownTable = (0 until columnCount).f
 fun rememberTableWidths(table: MarkdownTable, available: Dp, compact: Boolean = false): List<Dp> {
     val look = gridLook(compact)
     val density = LocalDensity.current
-    val natural = remember(table, compact, density) { naturalWidths(table, look, density) }
+    val context = LocalContext.current
+    val font = remember(context) { ResourcesCompat.getFont(context, R.font.inter) ?: Typeface.DEFAULT }
+    val natural = remember(table, compact, density) { naturalWidths(table, look, density, font) }
     return remember(natural, table, available) {
         if (table.hasWidths) table.widths.mapIndexed { c, w -> w?.dp ?: natural[c] } else fitColumns(natural, available - 2.dp, look.minCol)
     }
 }
 
 /** Every column as wide as its longest text on one line, within limits. Long texts are not measured: they wrap anyway. */
-private fun naturalWidths(table: MarkdownTable, look: GridLook, density: Density): List<Dp> = with(density) {
+private fun naturalWidths(table: MarkdownTable, look: GridLook, density: Density, font: Typeface): List<Dp> = with(density) {
     fun paint(style: TextStyle) = Paint().apply {
         textSize = style.fontSize.toPx()
-        typeface = Typeface.create(Typeface.DEFAULT, style.fontWeight?.weight ?: 400, false)
+        typeface = font
+        fontVariationSettings = "'wght' ${style.fontWeight?.weight ?: 400}"
         if (style.letterSpacing.isSpecified && style.letterSpacing.isSp) letterSpacing = style.letterSpacing.toPx() / textSize
     }
     val body = paint(look.text)
@@ -452,6 +458,11 @@ private fun CellField(ui: TableUi, r: Int, c: Int, style: TextStyle, accent: Col
 @Composable
 fun TableFooter(ui: TableUi, table: MarkdownTable, onEditRaw: () -> Unit, onDelete: () -> Unit) {
     var moreOpen by remember { mutableStateOf(false) }
+    // Only while the table is being worked on; a long press on a cell has the same actions at any time.
+    if (ui.editing == null && !moreOpen) {
+        Spacer(Modifier.height(10.dp))
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         TextButton(onClick = { ui.apply { it.withRowInserted(it.rows.size) } }) {
             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))

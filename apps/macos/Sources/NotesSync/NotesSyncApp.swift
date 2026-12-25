@@ -21,6 +21,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: nil) { _ in MainActor.assumeIsolated { away() } }
     }
 
+    /// The window the keyboard goes to (the self test's window is never in front).
+    @MainActor
+    static var keyWindow: NSWindow? { NSApp.keyWindow ?? (quiet ? NSApp.windows.first { $0.isVisible && $0.canBecomeMain } : nil) }
+
+    /// The text the caret is in, if any.
+    @MainActor
+    static var focusedText: NSTextView? { keyWindow?.firstResponder as? NSTextView }
+
+    /// False while a sheet, the settings window or an alert has the keyboard.
+    @MainActor
+    static var mainWindowHasKeyboard: Bool {
+        guard let w = keyWindow else { return false }
+        return w.canBecomeMain && w.sheetParent == nil && w.attachedSheet == nil && w.identifier?.rawValue.hasPrefix("main") == true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
@@ -66,6 +81,22 @@ private struct NotesSyncCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(model.currentPageID == nil)
+            Divider()
+            Button("New Workspace…") { model.showNewWorkspaceSheet = true }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+        }
+        CommandGroup(after: .newItem) {
+            Divider()
+            Button("Page History…") { model.historyPageID = model.currentPageID }
+                .keyboardShortcut("y", modifiers: .command)
+                .disabled(model.currentPageID == nil)
+            Button("Move to Trash") { trashPage() }
+                .keyboardShortcut(.delete, modifiers: .command)
+        }
+        // SwiftUI's own items ask the window for its undo manager, which knows nothing of the editor or the sidebar.
+        CommandGroup(replacing: .undoRedo) {
+            Button("Undo") { undo(redo: false) }.keyboardShortcut("z", modifiers: .command)
+            Button("Redo") { undo(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
         }
         CommandGroup(after: .toolbar) {
             Button("Ask AI Panel") { model.showInspector.toggle() }.keyboardShortcut("i", modifiers: [.command, .option])
@@ -109,6 +140,28 @@ private struct NotesSyncCommands: Commands {
                 Divider()
                 Button("None") { colorSelection(nil, background: true) }
             }
+        }
+    }
+
+    private func undo(redo: Bool) {
+        // A small field (search, renaming, Ask AI) has its own undo.
+        if let field = AppDelegate.focusedText, !(field is BlockNSTextView) {
+            guard let u = field.undoManager, redo ? u.canRedo : u.canUndo else { NSSound.beep(); return }
+            redo ? u.redo() : u.undo()
+            return
+        }
+        guard AppDelegate.mainWindowHasKeyboard else { NSSound.beep(); return }
+        redo ? model.redo() : model.undo()
+    }
+
+    /// ⌘⌫ deletes to the start of the line while the caret is in text, as everywhere on the Mac; otherwise the page.
+    private func trashPage() {
+        if let text = AppDelegate.focusedText, text.isEditable {
+            text.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+        } else if AppDelegate.mainWindowHasKeyboard, let id = model.currentPageID, model.tree.isLive(id) {
+            model.moveToTrash(id)
+        } else {
+            NSSound.beep()
         }
     }
 

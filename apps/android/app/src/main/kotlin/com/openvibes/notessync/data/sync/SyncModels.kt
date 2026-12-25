@@ -1,8 +1,11 @@
 package com.openvibes.notessync.data.sync
 
 import com.openvibes.notessync.data.local.PageEntity
+import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.remote.PageDto
 import com.openvibes.notessync.data.remote.SyncChangeDto
+import com.openvibes.notessync.data.remote.SyncWorkspaceChangeDto
+import com.openvibes.notessync.data.remote.WorkspaceDto
 
 sealed class SyncStatus {
     abstract val pendingCount: Int
@@ -37,10 +40,43 @@ sealed class SyncResult {
     data class Error(val message: String) : SyncResult()
 }
 
+fun WorkspaceEntity.toSyncWorkspaceChangeDto(): SyncWorkspaceChangeDto = SyncWorkspaceChangeDto(
+    id = id,
+    baseRev = baseRev,
+    name = name,
+    icon = icon,
+    sortOrder = sortOrder,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+    purged = purged,
+)
+
+fun WorkspaceDto.toEntity(
+    baseRev: Int,
+    dirty: Boolean,
+    localVersion: Int,
+    syncError: String?,
+): WorkspaceEntity = WorkspaceEntity(
+    id = id,
+    name = name,
+    icon = icon,
+    sortOrder = sortOrder,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+    purged = purged,
+    rev = rev,
+    seq = seq,
+    baseRev = baseRev,
+    dirty = dirty,
+    localVersion = localVersion,
+    syncError = syncError,
+)
+
 fun PageEntity.toSyncChangeDto(): SyncChangeDto = SyncChangeDto(
     id = id,
     baseRev = baseRev,
     parentId = parentId,
+    workspaceId = workspaceId,
     title = title,
     icon = icon,
     cover = cover,
@@ -61,6 +97,7 @@ fun PageDto.toEntity(
 ): PageEntity = PageEntity(
     id = id,
     parentId = parentId,
+    workspaceId = workspaceId,
     title = title,
     icon = icon,
     cover = cover,
