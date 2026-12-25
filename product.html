@@ -3,159 +3,145 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Product: Paperloft</title>
-<meta name="description" content="What Paperloft does: block editor, offline sync with line-by-line merging, hybrid search, Ask AI with citations, tables, and 20 MCP tools for Claude.">
+<title>Everything Paperloft does</title>
+<meta name="description" content="Every feature of Paperloft: the editor, workspaces, covers, history, sync, search, Ask AI, the 24 MCP tools and what it runs on.">
+<meta name="theme-color" content="#192241">
+<meta property="og:title" content="Everything Paperloft does">
+<meta property="og:description" content="Notes for Mac, Android and the browser, synced through a server you run. Works offline, with local AI and an MCP server for Claude.">
+<meta property="og:image" content="https://paperloft.servewell.site/assets/og.jpg">
+<meta property="og:url" content="https://paperloft.servewell.site/product.html">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to the page</a>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="26" height="26">Paperloft</a>
+    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">Paperloft</a>
     <nav aria-label="Main">
-      <a href="./">Home</a>
-      <a href="product.html" aria-current="page">Product</a>
-      <a href="readmes.html">README variants</a>
-      <a class="gh" href="https://github.com/OpenVibes/paperloft">GitHub</a>
+      <a class="wide" href="./#phone">Android</a>
+      <a class="wide" href="./#claude">Claude</a>
+      <a class="wide" href="product.html" aria-current="page">Everything it does</a>
+      <a class="wide" href="https://github.com/OpenVibes/paperloft">GitHub</a>
+      <a class="nav-cta" href="./#download">Download</a>
     </nav>
   </div>
 </header>
 
-<main>
-  <div class="page-head">
+<main id="main">
+  <div class="p-head"><div class="wrap">
+    <h1>Everything Paperloft does.</h1>
+    <p class="lede">Version 0.8.0: a Mac app, an Android app and a web app, one server you run, and tools for your AI.</p>
+  </div></div>
+  <section class="group" id="write">
     <div class="wrap">
-      <h1>Everything in version 0.4.0.</h1>
-      <p>A notes app, a sync server and an MCP server that share one spec. Here's what each part does and what it runs on.</p>
-      <nav class="subnav" aria-label="On this page">
-        <a href="#editor">Editor</a>
-        <a href="#sync">Sync</a>
-        <a href="#search">Search and AI</a>
-        <a href="#mcp">MCP tools</a>
-        <a href="#screens">Screenshots</a>
-        <a href="#specs">Specs</a>
-      </nav>
-    </div>
-  </div>
-
-  <section class="band" id="editor">
-    <div class="wrap split" style="align-items:start">
-      <div>
-        <h2>Write in blocks, store as Markdown.</h2>
-        <p class="intro">Pages are plain Markdown underneath, so anything that reads Markdown, including an AI, can read them.</p>
-      </div>
-      <div class="feature-list" style="grid-template-columns:1fr">
-        <div><h3>Pages inside pages</h3><p>Every page has an emoji icon, a title and nested sub-pages. Star favorites; deleted pages go to Trash and can be restored.</p></div>
-        <div><h3>Block types</h3><p>Headings, paragraphs, bulleted, numbered and to-do lists, quotes, callouts, code blocks, dividers, tables, images and PDFs, with bold, italic, code, strikethrough and links inline.</p></div>
-        <div><h3>Shortcuts as you type</h3><p><code>#</code>, <code>-</code>, <code>1.</code>, <code>[]</code>, <code>&gt;</code>, <code>```</code> and <code>---</code> turn into blocks, and <code>/</code> opens a menu of all of them.</p></div>
-        <div><h3>Tables</h3><p>Click a cell to type and Tab to the next. Resize a column by dragging its edge in the header, and start a cell with <code>[ ]</code> to make it a checkbox. Widths and ticks sync like everything else.</p></div>
-        <div><h3>PDFs in the page</h3><p>Import one with <code>/pdf</code>, the toolbar, or by dropping it in. It opens right there, page by page, on the Mac and on the phone.</p></div>
-        <div><h3>Page covers</h3><p>A banner across the top of a page: one of 17 built-in designs, your own picture, or one from the web, moved up or down to fit.</p></div>
-      </div>
+      <div><h2>Writing</h2><p>Pages are plain Markdown underneath, so anything that reads Markdown can read them.</p></div>
+      <dl class="rows">
+        <div><dt>Blocks</dt><dd>Headings, lists that nest, to-dos, quotes, callouts, code, dividers, tables, images and PDFs. Type Markdown, or <code>/</code> for a menu.</dd></div>
+        <div><dt>Tables</dt><dd>Click a cell to type, Tab to the next. Drag a column’s edge to resize it. Start a cell with <code>[ ]</code> and it becomes a checkbox.</dd></div>
+        <div><dt>Colour and highlight</dt><dd>Text colours, background colours and a highlighter, kept as Markdown.</dd></div>
+        <div><dt>Covers</dt><dd>Eighteen drawn pictures in three sets, geometric, nature and space, plus plain colours and gradients. Or your own picture, moved to fit.</dd></div>
+        <div><dt>PDFs in the page</dt><dd>Import one and it opens right there, page by page, on every device.</dd></div>
+        <div><dt>Text from files</dt><dd>Read the text out of a PDF or a photo of a page and put it into your notes.</dd></div>
+      </dl>
     </div>
   </section>
-
-  <section class="band" id="sync">
+  <section class="group" id="organise">
     <div class="wrap">
-      <h2>Sync that assumes you'll be offline.</h2>
-      <p class="intro">Clients push their changes, then pull what changed since their last cursor. The server numbers every change so nothing is fetched twice.</p>
-      <div class="feature-list">
-        <div><h3>Saved locally first</h3><p>The Mac app keeps notes in SQLite and Android in Room. Every edit is written there right away.</p></div>
-        <div><h3>Line-by-line merging</h3><p>When two devices edit the same page, the server runs a three-way merge, like git does for code.</p></div>
-        <div><h3>Conflict copies, not lost work</h3><p>If both edits touch the same lines, the server keeps both and puts a conflict copy next to the page.</p></div>
-        <div><h3>Background sync on Android</h3><p>WorkManager pushes and pulls when the network comes back, even if the app is closed.</p></div>
-      </div>
+      <div><h2>Keeping order</h2></div>
+      <dl class="rows">
+        <div><dt>Workspaces</dt><dd>Give work, home and each project its own space. Everything else stays in Personal.</dd></div>
+        <div><dt>Pages in pages</dt><dd>Nest them as deep as you like, move them by dragging, give each an icon.</dd></div>
+        <div><dt>Undo</dt><dd>⌘Z on the Mac and the arrows on Android take back typing, ticks, table edits, covers and restores. Moves, Trash and deleted workspaces can be undone too.</dd></div>
+        <div><dt>Page history</dt><dd>See how a page looked after each synced change, and whether you or an agent changed it. Restore any version.</dd></div>
+        <div><dt>Trash</dt><dd>Deleted pages wait there until you empty it.</dd></div>
+      </dl>
     </div>
   </section>
-
-  <section class="band" id="search">
+  <section class="group" id="sync">
     <div class="wrap">
-      <h2>Search by words and by meaning.</h2>
-      <p class="intro">The server breaks every page into sections by heading and re-indexes it a couple of seconds after each change. All of the AI runs locally on Ollama.</p>
-      <div class="feature-list">
-        <div><h3>Hybrid search</h3><p>PostgreSQL full-text search, trigram matching for typos and <code>bge-m3</code> embeddings, merged with reciprocal rank fusion. Offline, the apps fall back to local full-text search.</p></div>
-        <div><h3>Ask AI</h3><p>Ask about all your notes or one page and its sub-pages. Answers come from your notes with numbered citations.</p></div>
-        <div><h3>AI actions</h3><p>Summarize, improve, fix grammar, make shorter or longer, continue writing, pull out action items, translate, or give your own instruction, on a page or a selection.</p></div>
-        <div><h3>Related pages</h3><p>Each page can show the pages closest to it in meaning.</p></div>
-      </div>
+      <div><h2>Sync</h2><p>Every device holds a full copy. The server passes changes on.</p></div>
+      <dl class="rows">
+        <div><dt>Saved here first</dt><dd>The Mac app writes to SQLite and Android to Room with every edit, with or without a signal.</dd></div>
+        <div><dt>Merged by line</dt><dd>When two devices edit the same page, the server runs a three-way merge, as git does for code.</dd></div>
+        <div><dt>Conflict copies</dt><dd>If both changed the same line, one version stays and the other is saved beside the page.</dd></div>
+        <div><dt>In the background</dt><dd>Android syncs when the network comes back, even with the app closed.</dd></div>
+      </dl>
     </div>
   </section>
-
-  <section class="band" id="mcp">
+  <section class="group" id="ai">
     <div class="wrap">
-      <h2>20 tools for Claude.</h2>
-      <p class="intro">The MCP server is built into the API at <code>/mcp</code> and uses a personal <code>nsk_</code> token you create and revoke in the app. Any MCP client works; Claude Code and Claude Desktop are documented.</p>
-      <div class="tools">
-        <div><code>list_pages</code><span>Child pages of a page, or the top-level pages.</span></div>
-        <div><code>get_page_tree</code><span>An indented outline of every page with its ID.</span></div>
-        <div><code>search_notes</code><span>Hybrid, keyword or semantic search with snippets.</span></div>
-        <div><code>read_page</code><span>A page's Markdown, metadata and children, with optional line numbers.</span></div>
-        <div><code>create_page</code><span>Create a new page.</span></div>
-        <div><code>update_page</code><span>Replace the title, content, icon or favorite flag, with an optional revision check.</span></div>
-        <div><code>edit_page</code><span>Exact find-and-replace edits, applied all together or not at all.</span></div>
-        <div><code>append_to_page</code><span>Add to the end of a page or of one heading's section.</span></div>
-        <div><code>move_page</code><span>Move a page under another page or to the top level.</span></div>
-        <div><code>delete_page</code><span>Move a page to Trash, or delete it permanently.</span></div>
-        <div><code>restore_page</code><span>Bring a page back from Trash.</span></div>
-        <div><code>list_recent</code><span>The most recently updated pages.</span></div>
-        <div><code>find_related</code><span>Pages related in meaning to a given page.</span></div>
-        <div><code>ask_notes</code><span>A question answered only from your notes, with citations.</span></div>
-        <div><code>create_table</code><span>Add a table, shown as an editable grid in the apps.</span></div>
-        <div><code>update_table</code><span>Change a table: rows, single cells, alignment, column widths, or delete it.</span></div>
-        <div><code>upload_file</code><span>Upload an image or PDF and link it from a page.</span></div>
-        <div><code>import_text</code><span>Read the text inside an uploaded image or PDF (text layer or OCR).</span></div>
-        <div><code>get_note_taste</code><span>How you like your notes written; read before writing.</span></div>
-        <div><code>update_note_taste</code><span>Change that note-taking taste.</span></div>
-      </div>
+      <div><h2>Search and AI</h2><p>Everything runs on your server, on models from Ollama.</p></div>
+      <dl class="rows">
+        <div><dt>Words and meaning</dt><dd>Full-text search, typo matching and embeddings, combined. Offline, the apps search their own copy.</dd></div>
+        <div><dt>Ask AI</dt><dd>Ask about all your notes, or one page and what is under it. The answer cites the pages it used, and says so when your notes don’t have it.</dd></div>
+        <div><dt>Help with a text</dt><dd>Summarise, improve, fix, shorten, continue, translate, or give your own instruction.</dd></div>
+        <div><dt>Related pages</dt><dd>Each page can show the ones closest to it in meaning.</dd></div>
+      </dl>
     </div>
   </section>
-
-  <section class="band" id="screens">
+  <section class="group" id="mcp">
     <div class="wrap">
-      <h2>The Mac app.</h2>
-      <p class="intro">Screenshots from version 0.2.0 on macOS, with made-up demo notes.</p>
-      <div class="gallery">
-        <figure><img class="shot" src="images/mac-page.png" alt="A page open in the Mac app, with the page tree in the sidebar" loading="lazy"><figcaption>A page with the sidebar page tree.</figcaption></figure>
-        <figure><img class="shot" src="images/mac-ai.png" alt="The Ask AI panel answering a question with sources" loading="lazy"><figcaption>Ask AI, answering with numbered sources.</figcaption></figure>
-        <figure><img class="shot" src="images/mac-switcher.png" alt="The Cmd+K page switcher with search results" loading="lazy"><figcaption>Cmd+K to search and jump to any page.</figcaption></figure>
-        <figure><img class="shot" src="images/mac-table.png" alt="A page with a table of books in the Mac app, and Ask AI answering with a table" loading="lazy"><figcaption>Tables you edit cell by cell.</figcaption></figure>
-        <figure><img class="shot" src="images/mac-trash.png" alt="The Trash view listing deleted pages with restore buttons" loading="lazy"><figcaption>Trash, where deleted pages can be restored.</figcaption></figure>
-      </div>
+      <div><h2>24 tools for Claude</h2><p>Any MCP client can use them with a key you make in the app and can revoke there. The <a href="https://github.com/OpenVibes/paperloft/blob/main/docs/MCP.md">MCP guide</a> has the setup.</p></div>
+      <dl class="rows">
+        <div><dt><code>search_notes</code></dt><dd>Search by words, by meaning or both.</dd></div>
+        <div><dt><code>read_page</code></dt><dd>A page’s Markdown, details and sub-pages.</dd></div>
+        <div><dt><code>list_pages</code></dt><dd>The pages in a workspace or under a page.</dd></div>
+        <div><dt><code>get_page_tree</code></dt><dd>An outline of every page.</dd></div>
+        <div><dt><code>list_recent</code></dt><dd>What changed last.</dd></div>
+        <div><dt><code>find_related</code></dt><dd>Pages close in meaning.</dd></div>
+        <div><dt><code>ask_notes</code></dt><dd>A question answered from your notes, with sources.</dd></div>
+        <div><dt><code>create_page</code></dt><dd>Make a page, with icon and cover.</dd></div>
+        <div><dt><code>update_page</code></dt><dd>Change its title, text, icon, cover or star.</dd></div>
+        <div><dt><code>edit_page</code></dt><dd>Exact find-and-replace edits, all or none.</dd></div>
+        <div><dt><code>append_to_page</code></dt><dd>Add to the end, or under one heading.</dd></div>
+        <div><dt><code>move_page</code></dt><dd>Put it under another page or into a workspace.</dd></div>
+        <div><dt><code>delete_page</code></dt><dd>Move it to Trash.</dd></div>
+        <div><dt><code>restore_page</code></dt><dd>Bring it back.</dd></div>
+        <div><dt><code>create_table</code></dt><dd>Add a table.</dd></div>
+        <div><dt><code>update_table</code></dt><dd>Change rows, cells, alignment and widths.</dd></div>
+        <div><dt><code>list_workspaces</code></dt><dd>Your workspaces.</dd></div>
+        <div><dt><code>create_workspace</code></dt><dd>Add one.</dd></div>
+        <div><dt><code>update_workspace</code></dt><dd>Rename it or change its icon.</dd></div>
+        <div><dt><code>delete_workspace</code></dt><dd>Remove it. Its pages move to Personal.</dd></div>
+        <div><dt><code>upload_file</code></dt><dd>Attach a picture or PDF.</dd></div>
+        <div><dt><code>import_text</code></dt><dd>Read the text inside a file.</dd></div>
+        <div><dt><code>get_note_taste</code></dt><dd>How you like notes written.</dd></div>
+        <div><dt><code>update_note_taste</code></dt><dd>Change that.</dd></div>
+      </dl>
     </div>
   </section>
-
-  <section class="band" id="specs">
+  <section class="group" id="specs">
     <div class="wrap">
-      <h2>What it runs on.</h2>
-      <p class="intro">All three parts follow one spec, <a href="https://github.com/OpenVibes/paperloft/blob/main/docs/CONTRACT.md">docs/CONTRACT.md</a>.</p>
-      <table class="spec">
-        <tr><th scope="row">Server</th><td>FastAPI and PostgreSQL 17 with pgvector, in Docker Compose. API on port 8800; the database listens on localhost only.</td></tr>
-        <tr><th scope="row">AI models</th><td>Ollama on the same machine: <code>bge-m3</code> for embeddings, <code>qwen2.5:7b</code> for answers and actions.</td></tr>
-        <tr><th scope="row">macOS app</th><td>Native SwiftUI, macOS 14 or later on Apple silicon. SQLite with FTS5 on the device.</td></tr>
-        <tr><th scope="row">Android app</th><td>Kotlin and Jetpack Compose, Android 10 or later. Room with FTS4, WorkManager for sync.</td></tr>
-        <tr><th scope="row">Accounts</th><td>Username and password, short-lived access tokens with rotating refresh tokens, and personal <code>nsk_</code> tokens for AI agents. Sign-up closes after the first account unless you turn it on.</td></tr>
-        <tr><th scope="row">Network</th><td>The apps use plain HTTP, so keep the server on a private network such as Tailscale rather than the open internet.</td></tr>
-        <tr><th scope="row">License</th><td>MIT.</td></tr>
-      </table>
-      <pre class="arch" style="margin-top:28px" aria-label="Architecture diagram">macOS app (SQLite + FTS5) ─┐                       ┌─ PostgreSQL 17 + pgvector
-                           ├── HTTP /api/v1 ──► Server ┤
-Android app (Room + FTS4) ─┘                       └─ Ollama: bge-m3, qwen2.5:7b
-                                                 ▲
-Claude Code / Desktop ──── MCP (Streamable HTTP /mcp)</pre>
+      <div><h2>What it runs on</h2><p>All parts follow <a href="https://github.com/OpenVibes/paperloft/blob/main/docs/CONTRACT.md">one written spec</a>.</p></div>
+      <dl class="rows">
+        <div><dt>Server</dt><dd>FastAPI and PostgreSQL 17 with pgvector, in Docker Compose, on port 8800. The database listens on localhost only.</dd></div>
+        <div><dt>Models</dt><dd><code>bge-m3</code> for search and <code>qwen2.5:7b</code> for answers. Both can be changed.</dd></div>
+        <div><dt>Mac</dt><dd>Native SwiftUI. macOS 14 or later on Apple silicon.</dd></div>
+        <div><dt>Android</dt><dd>Kotlin and Jetpack Compose. Android 10 or later, phones and tablets.</dd></div>
+        <div><dt>Browser</dt><dd>Served by your server at <code>/app/</code>. Tested in Chromium so far, not yet in Safari or Firefox.</dd></div>
+        <div><dt>People</dt><dd>The first account owns the server and invites others with a link. Everyone has their own notes.</dd></div>
+        <div><dt>Network</dt><dd>Plain HTTP, so keep it on a private network such as Tailscale.</dd></div>
+        <div><dt>License</dt><dd>MIT.</dd></div>
+      </dl>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>Paperloft, MIT license.</span>
-    <a href="./">Home</a>
-    <a href="readmes.html">README variants</a>
-    <a href="https://github.com/OpenVibes/paperloft/releases/latest">Download</a>
+    <img src="assets/mark.svg" alt="" width="60" height="40">
+    <span>Paperloft is free and open source, MIT license. Part of OpenVibes.</span>
+    <a href="product.html">Everything it does</a>
+    <a href="https://github.com/OpenVibes/paperloft/blob/main/docs/MCP.md">MCP guide</a>
     <a href="https://github.com/OpenVibes/paperloft">GitHub</a>
   </div>
 </footer>
+<script src="assets/site.js"></script>
 </body>
 </html>
