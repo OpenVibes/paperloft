@@ -144,6 +144,10 @@ async def test_mcp_auth_and_end_to_end_lifecycle(
                         tools_res = await session.list_tools()
                         tool_names = {t.name for t in tools_res.tools}
                         expected_tools = {
+                            "list_workspaces",
+                            "create_workspace",
+                            "update_workspace",
+                            "delete_workspace",
                             "list_pages",
                             "get_page_tree",
                             "search_notes",

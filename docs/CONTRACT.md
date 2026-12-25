@@ -232,6 +232,37 @@ formatting, tone, how they think. The in-app AI adds it to its prompt, and MCP c
 Server CLI (run inside the server container): `create-user <username>` (prompts for a password),
 `create-token <username> <name>`, `reindex [--all]`.
 
+### 4.1 Accounts, people and browsers (0.8.0)
+Every account has its own notes; nobody, the owner included, can read another account's. The **first
+account is the owner** (on an older server: the oldest account). A new account needs an empty server,
+`ALLOW_REGISTRATION=true`, or an invite from the owner: `register` also takes `display_name` and
+`invite` (the code). `user` now also carries `display_name` and `is_owner`; older apps ignore them.
+
+**Browsers** sign in with a cookie instead of tokens: `paperloft_session`, HttpOnly, SameSite=Strict,
+stored hashed on the server, 30 days from the last use (`WEB_SESSION_TTL_DAYS`). It works on every
+endpoint, but any request that is not a GET must also send the header `X-Paperloft: 1`, otherwise
+`403 forbidden`. Apps and scripts keep using Bearer tokens.
+- `GET /api/v1/auth/status` → `{ "registration": "first"|"open"|"invite", "password_min", "password_max", "version" }` (no sign-in)
+- `POST /api/v1/web/login` `{ username, password, device_name }`, `POST /api/v1/web/register`
+  (as `register`), `POST /api/v1/web/reset` `{ code, password, device_name }` → `{ "user": {…} }` + the cookie
+- `GET /api/v1/web/me` → `{ "user": {…} }` and renews the cookie; `POST /api/v1/web/logout` → `204`
+- `POST /api/v1/auth/links/check` `{ "code", "kind": "invite"|"reset" }` → `{ "kind", "username" }`.
+  The code goes in the body, and in the web app after a `#`, so it never reaches a log.
+
+**Your account** (a person, not an `nsk_` token):
+- `PATCH /api/v1/me` `{ "display_name" }`
+- `POST /api/v1/me/password` `{ "current_password", "new_password" }` → `204`; every other app and browser is signed out
+- `GET /api/v1/me/devices` → every app and browser signed in, the current one marked;
+  `DELETE /api/v1/me/devices/{id}` signs one out at once; `DELETE /api/v1/me/devices?include_tokens=false`
+  signs out all the others (and with `true` also revokes the AI tokens)
+
+**The owner only** (`403` for everyone else):
+- `GET /api/v1/people`; `PATCH /api/v1/people/{id}` `{ "disabled": true }` turns an account off or on:
+  nothing is deleted, but its apps, browsers and tokens stop working
+- `POST /api/v1/people/{id}/reset-link` and `POST /api/v1/invites` `{ "note" }` → a code, shown once,
+  that works once and for 7 days (`ACCOUNT_LINK_TTL_DAYS`); `GET /api/v1/invites` lists the open ones,
+  `DELETE /api/v1/invites/{id}` takes one back
+
 ---
 
 ## 5. Sync
@@ -441,3 +472,13 @@ wide editor, a neutral palette with one accent, light and dark mode following th
 7. **Settings**: server URL, account, sync now, last sync time, pending changes, log out, and
    **"AI access" (create/revoke personal API tokens, with copyable MCP setup snippets)**.
 8. **Conflicts**: conflict copies appear next to the original with a badge.
+
+### 8.1 Web app (0.8.0)
+The server serves it at `/app/`, with a small front page at `/` (`server/app/web/`, plain ES modules, no
+build step). It has everything above in the browser, plus accounts: invite and reset links, devices,
+people. It is one more client of §5: it keeps the notes in IndexedDB, one database per account, works
+offline, syncs like the apps, and takes the same shared test fixtures for §3. Signing out deletes the
+browser's copy. It must work on plain `http://`, where browsers have no clipboard API, no
+`crypto.randomUUID` and no service worker, so an offline browser needs the tab to be open already.
+"Add cover" picks one of the six geometric artworks at random.
+Addresses: `/app/#/p/<page id>`, `#/ask`, `#/trash`, `#/settings/<section>`, `#/invite/<code>`, `#/reset/<code>`.

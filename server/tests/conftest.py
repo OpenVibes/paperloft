@@ -20,13 +20,15 @@ from app.db import create_session_factory
 from app.main import create_app
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
+# Set TEST_DB_NAME to run several test jobs at once against one PostgreSQL server.
+TEST_DB = os.environ.get("TEST_DB_NAME", "notessync_test")
 
 
 def _test_database_urls() -> tuple[str, str]:
     base_url = os.environ.get("DATABASE_URL") or get_settings().database_url
     url = make_url(base_url)
     admin_url = url.set(database="postgres").render_as_string(hide_password=False)
-    test_url = url.set(database="notessync_test").render_as_string(hide_password=False)
+    test_url = url.set(database=TEST_DB).render_as_string(hide_password=False)
     return admin_url, test_url
 
 
@@ -35,10 +37,10 @@ async def _prepare_test_database(admin_url: str, test_url: str) -> None:
     try:
         async with admin_engine.connect() as conn:
             exists_res = await conn.execute(
-                text("SELECT 1 FROM pg_database WHERE datname = 'notessync_test'")
+                text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": TEST_DB}
             )
             if exists_res.scalar() is None:
-                await conn.execute(text("CREATE DATABASE notessync_test"))
+                await conn.execute(text(f'CREATE DATABASE "{TEST_DB}"'))
     finally:
         await admin_engine.dispose()
 

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.errors import AppError
-from app.models import ApiToken, LoginRateLimit, RefreshToken, User
+from app.models import AccountLink, ApiToken, LoginRateLimit, RefreshToken, User
 from app.schemas import (
     ApiTokenOut,
     AuthResponse,
@@ -60,6 +60,7 @@ def create_access_token(
     user_id: uuid.UUID,
     settings: Settings,
     now: datetime | None = None,
+    session_id: uuid.UUID | None = None,
 ) -> str:
     current = now or datetime.now(timezone.utc)
     iat = int(current.timestamp())
@@ -70,10 +71,18 @@ def create_access_token(
         "exp": exp,
         "jti": str(uuid.uuid4()),
     }
+    if session_id is not None:
+        # The device this token belongs to, so signing the device out also ends this token.
+        payload["sid"] = str(session_id)
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
 def decode_access_token(token: str, settings: Settings) -> uuid.UUID:
+    return decode_access_claims(token, settings)[0]
+
+
+def decode_access_claims(token: str, settings: Settings) -> tuple[uuid.UUID, uuid.UUID | None]:
+    """(user id, device id). Tokens made before devices could be signed out have no device id."""
     try:
         payload = jwt.decode(
             token,
@@ -87,10 +96,11 @@ def decode_access_token(token: str, settings: Settings) -> uuid.UUID:
         raise AppError(401, "unauthorized", "Invalid authentication token.") from exc
 
     sub = payload.get("sub")
-    if not isinstance(sub, str):
+    sid = payload.get("sid")
+    if not isinstance(sub, str) or not (sid is None or isinstance(sid, str)):
         raise AppError(401, "unauthorized", "Invalid authentication token.")
     try:
-        return uuid.UUID(sub)
+        return uuid.UUID(sub), uuid.UUID(sid) if sid else None
     except ValueError as exc:
         raise AppError(401, "unauthorized", "Invalid authentication token.") from exc
 
@@ -118,7 +128,9 @@ async def _issue_auth_response(
     session.add(refresh_row)
     await session.flush()
 
-    access_token = create_access_token(user.id, settings, now=current)
+    access_token = create_access_token(
+        user.id, settings, now=current, session_id=refresh_row.family_id
+    )
     response = AuthResponse(
         user=UserOut.model_validate(user),
         access_token=access_token,
@@ -128,6 +140,63 @@ async def _issue_auth_response(
     return response, refresh_row
 
 
+async def create_account(
+    session: AsyncSession,
+    *,
+    username: str,
+    password: str,
+    settings: Settings,
+    display_name: str | None = None,
+    invite: str | None = None,
+    now: datetime | None = None,
+) -> User:
+    """Makes an account inside the caller's transaction. The first one owns the server; after that
+    it takes ALLOW_REGISTRATION=true or an unused invite link."""
+    current = now or now_utc_ms()
+    # Serialize sign-ups so two at once cannot both be the first, or both use one invite.
+    await session.execute(text("SELECT pg_advisory_xact_lock(1001)"))
+    first = not await session.scalar(select(exists().select_from(User)))
+
+    link: AccountLink | None = None
+    if invite:
+        link = await find_account_link(session, code=invite, kind="invite", now=current)
+    if not first and link is None and not settings.allow_registration:
+        raise AppError(403, "registration_closed", "Registration is closed.")
+
+    if await session.scalar(select(User.id).where(User.username == username)) is not None:
+        raise AppError(409, "conflict", "Username is already taken.")
+
+    user = User(
+        id=uuid.uuid4(),
+        username=username,
+        password_hash=hash_password(password),
+        created_at=current,
+        display_name=(display_name or "").strip() or None,
+        is_owner=first,
+    )
+    session.add(user)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        raise AppError(409, "conflict", "Username is already taken.") from exc
+    if link is not None:
+        link.used_at = current
+    return user
+
+
+async def find_account_link(
+    session: AsyncSession, *, code: str, kind: str, now: datetime
+) -> AccountLink:
+    link = await session.scalar(
+        select(AccountLink)
+        .where(AccountLink.code_hash == hash_token(code), AccountLink.kind == kind)
+        .with_for_update()
+    )
+    if link is None or link.used_at is not None or link.expires_at <= now:
+        raise AppError(403, "link_invalid", "This link has expired or was already used.")
+    return link
+
+
 async def register_user(
     session: AsyncSession,
     *,
@@ -135,35 +204,20 @@ async def register_user(
     password: str,
     device_name: str,
     settings: Settings,
+    display_name: str | None = None,
+    invite: str | None = None,
 ) -> AuthResponse:
     now = now_utc_ms()
-
     async with session.begin():
-        if not settings.allow_registration:
-            # Serialize first-user check so two concurrent signups cannot both pass.
-            await session.execute(text("SELECT pg_advisory_xact_lock(1001)"))
-            has_users = await session.scalar(select(exists().select_from(User)))
-            if has_users:
-                raise AppError(403, "registration_closed", "Registration is closed.")
-
-        existing_user = await session.scalar(
-            select(User.id).where(User.username == username)
-        )
-        if existing_user is not None:
-            raise AppError(409, "conflict", "Username is already taken.")
-
-        user = User(
-            id=uuid.uuid4(),
+        user = await create_account(
+            session,
             username=username,
-            password_hash=hash_password(password),
-            created_at=now,
+            password=password,
+            settings=settings,
+            display_name=display_name,
+            invite=invite,
+            now=now,
         )
-        session.add(user)
-        try:
-            await session.flush()
-        except IntegrityError as exc:
-            raise AppError(409, "conflict", "Username is already taken.") from exc
-
         auth_resp, _ = await _issue_auth_response(
             session, user, device_name, settings, now=now
         )
@@ -219,6 +273,26 @@ async def _record_login_failure(
     row.updated_at = now
 
 
+async def check_credentials(
+    session: AsyncSession, *, username: str, password: str, now: datetime
+) -> User:
+    """The user, or an error. Failures are counted and committed, so call this first in a transaction."""
+    await _check_rate_limit(session, username, now)
+
+    user = await session.scalar(select(User).where(User.username == username))
+    ok = verify_password(password, user.password_hash if user else _DUMMY_PASSWORD_HASH)
+    if user is None or not ok:
+        await _record_login_failure(session, username, now)
+        # Commit failure counter before raising 401.
+        await session.commit()
+        raise AppError(401, "invalid_credentials", "Wrong username or password.")
+    if user.disabled_at is not None:
+        raise AppError(403, "account_disabled", "This account has been turned off by the server's owner.")
+
+    await session.execute(delete(LoginRateLimit).where(LoginRateLimit.username == username))
+    return user
+
+
 async def login_user(
     session: AsyncSession,
     *,
@@ -230,24 +304,7 @@ async def login_user(
     now = now_utc_ms()
 
     async with session.begin():
-        await _check_rate_limit(session, username, now)
-
-        user = await session.scalar(select(User).where(User.username == username))
-        if user is None:
-            verify_password(password, _DUMMY_PASSWORD_HASH)
-            await _record_login_failure(session, username, now)
-            # Commit failure counter before raising 401.
-            await session.commit()
-            raise AppError(401, "invalid_credentials", "Wrong username or password.")
-
-        if not verify_password(password, user.password_hash):
-            await _record_login_failure(session, username, now)
-            await session.commit()
-            raise AppError(401, "invalid_credentials", "Wrong username or password.")
-
-        await session.execute(
-            delete(LoginRateLimit).where(LoginRateLimit.username == username)
-        )
+        user = await check_credentials(session, username=username, password=password, now=now)
         auth_resp, _ = await _issue_auth_response(
             session, user, device_name, settings, now=now
         )
@@ -273,7 +330,7 @@ async def refresh_session(
             raise AppError(401, "unauthorized", "Invalid refresh token.")
 
         user = await session.scalar(select(User).where(User.id == row.user_id))
-        if user is None:
+        if user is None or user.disabled_at is not None:
             raise AppError(401, "unauthorized", "Invalid refresh token.")
 
         if row.used_at is not None:

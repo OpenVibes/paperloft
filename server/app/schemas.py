@@ -76,9 +76,15 @@ def normalize_username(raw: str) -> str:
     return lowered
 
 
+PASSWORD_MIN = 8
+PASSWORD_MAX = 256
+
+
 class RegisterRequest(BaseModel):
     username: str
-    password: str = Field(..., min_length=8, max_length=256)
+    password: str = Field(..., min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
+    display_name: str | None = Field(default=None, max_length=80)
+    invite: str | None = Field(default=None, max_length=200)
     device_name: str = Field(default="Unknown device", min_length=1, max_length=128)
 
     @field_validator("username")
@@ -131,6 +137,8 @@ class UserOut(BaseModel):
     id: uuid.UUID
     username: str
     created_at: UTCTimestamp
+    display_name: str | None = None
+    is_owner: bool = False
 
 
 class AuthResponse(BaseModel):
@@ -142,6 +150,83 @@ class AuthResponse(BaseModel):
 
 class MeResponse(BaseModel):
     user: UserOut
+
+
+class AuthStatusResponse(BaseModel):
+    # first = no account yet (the next one owns the server), open = anyone, invite = by link only
+    registration: Literal["first", "open", "invite"]
+    password_min: int
+    password_max: int
+    version: str
+
+
+class LinkCheckRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=200)
+    kind: Literal["invite", "reset"]
+
+
+class LinkCheckResponse(BaseModel):
+    kind: str
+    username: str | None = None
+
+
+class ResetPasswordRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=200)
+    password: str = Field(..., min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
+    device_name: str = Field(default="Browser", min_length=1, max_length=128)
+
+
+class ProfilePatch(BaseModel):
+    display_name: str = Field(..., max_length=80)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=512)
+    new_password: str = Field(..., min_length=PASSWORD_MIN, max_length=PASSWORD_MAX)
+
+
+class DeviceOut(BaseModel):
+    id: uuid.UUID
+    kind: Literal["web", "app"]
+    name: str
+    created_at: UTCTimestamp
+    last_used_at: UTCTimestamp
+    current: bool
+
+
+class DeviceListResponse(BaseModel):
+    devices: list[DeviceOut]
+
+
+class MemberOut(UserOut):
+    disabled: bool
+    page_count: int
+
+
+class MemberListResponse(BaseModel):
+    people: list[MemberOut]
+
+
+class MemberPatch(BaseModel):
+    disabled: bool
+
+
+class InviteRequest(BaseModel):
+    note: str = Field(default="", max_length=80)
+
+
+class AccountLinkOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    note: str
+    created_at: UTCTimestamp
+    expires_at: UTCTimestamp
+    # Only in the answer that creates the link; the server keeps a hash.
+    code: str | None = None
+
+
+class AccountLinkListResponse(BaseModel):
+    links: list[AccountLinkOut]
 
 
 class CreateTokenRequest(BaseModel):
@@ -176,11 +261,45 @@ class TokenListResponse(BaseModel):
     tokens: list[ApiTokenOut]
 
 
+class WorkspaceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    icon: str | None = None
+    sort_order: float
+    created_at: UTCTimestamp
+    updated_at: UTCTimestamp
+    purged: bool
+    rev: int
+    seq: int
+
+
+class WorkspaceSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    icon: str | None = None
+    sort_order: float
+    created_at: UTCTimestamp
+    updated_at: UTCTimestamp
+    purged: bool
+    rev: int
+    seq: int
+    page_count: int
+
+
+class WorkspaceListResponse(BaseModel):
+    workspaces: list[WorkspaceSummaryOut]
+
+
 class PageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     parent_id: uuid.UUID | None
+    workspace_id: uuid.UUID | None = None
     title: str
     icon: str | None
     cover: str | None = None
@@ -200,6 +319,7 @@ class PageSummaryOut(BaseModel):
 
     id: uuid.UUID
     parent_id: uuid.UUID | None
+    workspace_id: uuid.UUID | None = None
     title: str
     icon: str | None
     cover: str | None = None
@@ -222,10 +342,51 @@ class PageDetailResponse(BaseModel):
     page: PageOut
 
 
+class RevisionSummaryOut(BaseModel):
+    rev: int
+    title: str
+    icon: str | None
+    source: str
+    created_at: UTCTimestamp
+    chars: int
+
+
+class RevisionOut(RevisionSummaryOut):
+    content: str
+
+
+class RevisionListResponse(BaseModel):
+    revisions: list[RevisionSummaryOut]
+
+
+class RevisionDetailResponse(BaseModel):
+    revision: RevisionOut
+
+
+class SyncWorkspaceChangeIn(BaseModel):
+    id: uuid.UUID
+    base_rev: int = Field(..., ge=0)
+    name: str
+    icon: str | None = None
+    sort_order: FiniteFloat
+    created_at: UTCTimestamp
+    updated_at: UTCTimestamp
+    purged: bool = False
+
+
+class SyncWorkspaceResultOut(BaseModel):
+    id: uuid.UUID
+    status: Literal["applied", "merged", "rejected"]
+    workspace: WorkspaceOut | None = None
+    error: str | None = None
+
+
 class SyncChangeIn(BaseModel):
     id: uuid.UUID
     base_rev: int = Field(..., ge=0)
     parent_id: uuid.UUID | None = None
+    # Optional on the wire: a change without a `workspace_id` key (apps before 0.5.0) keeps the server's value.
+    workspace_id: uuid.UUID | None = None
     title: str
     icon: str | None = None
     # Optional on the wire: a change without a `cover` key (apps before 0.3.0) keeps the server's cover.
@@ -241,7 +402,8 @@ class SyncChangeIn(BaseModel):
 
 class SyncPushRequest(BaseModel):
     device_id: uuid.UUID
-    changes: list[SyncChangeIn] = Field(..., max_length=100)
+    changes: list[SyncChangeIn] = Field(default_factory=list, max_length=100)
+    workspaces: list[SyncWorkspaceChangeIn] = Field(default_factory=list, max_length=100)
 
 
 class SyncChangeResultOut(BaseModel):
@@ -254,11 +416,13 @@ class SyncChangeResultOut(BaseModel):
 
 class SyncPushResponse(BaseModel):
     results: list[SyncChangeResultOut]
+    workspace_results: list[SyncWorkspaceResultOut] = Field(default_factory=list)
     cursor: int
 
 
 class SyncPullResponse(BaseModel):
     pages: list[PageOut]
+    workspaces: list[WorkspaceOut] = Field(default_factory=list)
     cursor: int
     has_more: bool
 
@@ -293,6 +457,7 @@ class RelatedPagesResponse(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=4000)
     page_id: uuid.UUID | None = None
+    workspace_id: str | None = None
     limit: int = Field(default=8, ge=1, le=30)
 
     @field_validator("question")

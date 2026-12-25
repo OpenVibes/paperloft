@@ -9,14 +9,20 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import AppError
-from app.models import IndexQueue, Page, PageChunk, PageRevision
+from app.models import IndexQueue, Page, PageChunk, PageRevision, Workspace
 from app.schemas import (
     PageOut,
     PageSummaryOut,
+    RevisionOut,
+    RevisionSummaryOut,
     SyncChangeIn,
     SyncChangeResultOut,
     SyncPullResponse,
     SyncPushResponse,
+    SyncWorkspaceChangeIn,
+    SyncWorkspaceResultOut,
+    WorkspaceOut,
+    WorkspaceSummaryOut,
     normalize_utc_ms,
     now_utc_ms,
 )
@@ -29,6 +35,7 @@ from app.services.merge import (
 MAX_TITLE_CHARS = 500
 MAX_CONTENT_BYTES = 1_048_576
 MAX_ICON_CHARS = 64
+MAX_WORKSPACE_NAME_CHARS = 120
 MAX_COVER_CHARS = 2048
 # A cover is a built-in "preset:<name>", an uploaded "nsfile://<id>" or an http(s) image URL,
 # optionally followed by "#y=<0-100>" (vertical position of the picture, 50 = centred).
@@ -38,6 +45,10 @@ COVER_PREFIXES = ("preset:", "nsfile://", "https://", "http://")
 COVER_PRESETS = (
     "gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red",
     "loft", "highlighter", "dusk", "sea", "meadow", "ember", "night", "sand",
+    # artwork, drawn by brand/make-covers.py: geometric, nature, space
+    "tiles", "ribbons", "facets", "blocks", "overprint", "arches",
+    "ridges", "dunes", "pines", "harbour", "valley", "poppies",
+    "saturn", "eclipse", "earthrise", "nebula", "spiral", "starchart",
 )
 
 
@@ -134,6 +145,7 @@ def _create_revision(
             user_id=page.user_id,
             rev=page.rev,
             parent_id=page.parent_id,
+            workspace_id=page.workspace_id,
             title=page.title,
             icon=page.icon,
             cover=page.cover,
@@ -159,6 +171,7 @@ def _opt_ts(dt: datetime | None) -> datetime | None:
 def _is_identical_to_page(change: SyncChangeIn, existing: Page) -> bool:
     return (
         existing.parent_id == change.parent_id
+        and existing.workspace_id == change.workspace_id
         and existing.title == change.title
         and existing.icon == change.icon
         and existing.cover == change.cover
@@ -170,6 +183,261 @@ def _is_identical_to_page(change: SyncChangeIn, existing: Page) -> bool:
         and _opt_ts(existing.deleted_at) == _opt_ts(change.deleted_at)
         and existing.purged == change.purged
     )
+
+
+def _is_identical_to_workspace(change: SyncWorkspaceChangeIn, existing: Workspace) -> bool:
+    return (
+        existing.name == change.name
+        and existing.icon == change.icon
+        and existing.sort_order == change.sort_order
+        and normalize_utc_ms(existing.created_at) == normalize_utc_ms(change.created_at)
+        and normalize_utc_ms(existing.updated_at) == normalize_utc_ms(change.updated_at)
+        and existing.purged == change.purged
+    )
+
+
+async def _resolve_effective_workspace(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    parent_id: uuid.UUID | None,
+    candidate_workspace_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    """Resolve a page's effective workspace_id.
+
+    Sub-pages inherit their root ancestor's workspace. If a workspace is missing,
+    belongs to another user, or has been purged, coerce to None (Open) so offline
+    note edits never get rejected due to a deleted workspace.
+    """
+    ws_id: uuid.UUID | None = candidate_workspace_id
+    if parent_id is not None:
+        curr_id: uuid.UUID | None = parent_id
+        visited: set[uuid.UUID] = set()
+        root_ws: uuid.UUID | None = None
+        while curr_id is not None and len(visited) < 1000:
+            if curr_id in visited:
+                break
+            visited.add(curr_id)
+            row = (
+                await session.execute(
+                    select(Page.parent_id, Page.workspace_id, Page.user_id, Page.purged).where(
+                        Page.id == curr_id
+                    )
+                )
+            ).first()
+            if row is None or row.user_id != user_id or row.purged:
+                break
+            root_ws = row.workspace_id
+            curr_id = row.parent_id
+        ws_id = root_ws
+
+    if ws_id is None:
+        return None
+    ws_row = (
+        await session.execute(
+            select(Workspace.id).where(
+                Workspace.id == ws_id,
+                Workspace.user_id == user_id,
+                Workspace.purged.is_(False),
+            )
+        )
+    ).first()
+    return ws_row.id if ws_row is not None else None
+
+
+async def _apply_workspace_change_in_tx(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    change: SyncWorkspaceChangeIn,
+    source: PageSource,
+    device_id: uuid.UUID | None,
+) -> SyncWorkspaceResultOut:
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"),
+        {"key": _advisory_lock_key(user_id)},
+    )
+
+    clean_name = change.name.strip()
+    if not change.purged and not clean_name:
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="rejected",
+            error="invalid_request: workspace name cannot be empty",
+        )
+    if len(change.name) > MAX_WORKSPACE_NAME_CHARS:
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="rejected",
+            error=f"too_large: workspace name exceeds {MAX_WORKSPACE_NAME_CHARS} characters",
+        )
+    if change.icon is not None and len(change.icon) > MAX_ICON_CHARS:
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="rejected",
+            error=f"invalid_request: icon exceeds {MAX_ICON_CHARS} characters",
+        )
+
+    existing = await session.scalar(
+        select(Workspace).where(Workspace.id == change.id).with_for_update()
+    )
+    if existing is not None and existing.user_id != user_id:
+        return SyncWorkspaceResultOut(id=change.id, status="rejected", error="not_found")
+
+    now = now_utc_ms()
+    normalized_name = "" if change.purged else clean_name
+    normalized_icon = None if change.purged else (change.icon or None)
+
+    if existing is not None and existing.purged:
+        if change.purged:
+            return SyncWorkspaceResultOut(
+                id=change.id,
+                status="applied",
+                workspace=WorkspaceOut.model_validate(existing),
+            )
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="rejected",
+            error="purged: workspace has been deleted",
+        )
+
+    async def _release_pages_to_open(ws_id: uuid.UUID) -> None:
+        assigned = list(
+            (
+                await session.scalars(
+                    select(Page)
+                    .where(
+                        Page.user_id == user_id,
+                        Page.workspace_id == ws_id,
+                        Page.purged.is_(False),
+                    )
+                    .order_by(Page.id)
+                    .with_for_update()
+                )
+            ).all()
+        )
+        for p in assigned:
+            p.workspace_id = None
+            p.updated_at = now
+            p.rev += 1
+            p.seq = await _next_seq(session)
+            await session.flush()
+            _create_revision(session, page=p, device_id=device_id, source=source, now=now)
+
+    if existing is None:
+        if change.base_rev != 0:
+            return SyncWorkspaceResultOut(id=change.id, status="rejected", error="not_found")
+        seq = await _next_seq(session)
+        ws = Workspace(
+            id=change.id,
+            user_id=user_id,
+            name=normalized_name,
+            icon=normalized_icon,
+            sort_order=change.sort_order,
+            created_at=change.created_at,
+            updated_at=now if change.purged else change.updated_at,
+            purged=change.purged,
+            rev=1,
+            seq=seq,
+        )
+        session.add(ws)
+        await session.flush()
+        if change.purged:
+            await _release_pages_to_open(ws.id)
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="applied",
+            workspace=WorkspaceOut.model_validate(ws),
+        )
+
+    if _is_identical_to_workspace(
+        change.model_copy(update={"name": normalized_name, "icon": normalized_icon}),
+        existing,
+    ):
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="applied",
+            workspace=WorkspaceOut.model_validate(existing),
+        )
+
+    effective_base_rev = 1 if change.base_rev == 0 else change.base_rev
+    if effective_base_rev > existing.rev:
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="rejected",
+            error=f"invalid_base_rev: base_rev {change.base_rev} exceeds server rev {existing.rev}",
+        )
+
+    if effective_base_rev == existing.rev:
+        existing.name = normalized_name
+        existing.icon = normalized_icon
+        existing.sort_order = change.sort_order
+        existing.updated_at = now if change.purged else change.updated_at
+        existing.purged = change.purged
+        existing.rev += 1
+        existing.seq = await _next_seq(session)
+        await session.flush()
+        if change.purged:
+            await _release_pages_to_open(existing.id)
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="applied",
+            workspace=WorkspaceOut.model_validate(existing),
+        )
+
+    # Behind: LWW merge on updated_at; purging always wins.
+    if change.purged:
+        existing.name = ""
+        existing.icon = None
+        existing.purged = True
+        existing.updated_at = now
+        existing.rev += 1
+        existing.seq = await _next_seq(session)
+        await session.flush()
+        await _release_pages_to_open(existing.id)
+    elif normalize_utc_ms(change.updated_at) > normalize_utc_ms(existing.updated_at):
+        existing.name = normalized_name
+        existing.icon = normalized_icon
+        existing.sort_order = change.sort_order
+        existing.updated_at = change.updated_at
+        existing.rev += 1
+        existing.seq = await _next_seq(session)
+        await session.flush()
+
+    return SyncWorkspaceResultOut(
+        id=change.id,
+        status="merged",
+        workspace=WorkspaceOut.model_validate(existing),
+    )
+
+
+async def apply_workspace_change(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    change: SyncWorkspaceChangeIn,
+    source: PageSource = "app",
+    device_id: uuid.UUID | None = None,
+) -> SyncWorkspaceResultOut:
+    """Single transactional entry point for all workspace writes (sync push & MCP)."""
+    if session.in_transaction():
+        async with session.begin_nested():
+            return await _apply_workspace_change_in_tx(
+                session,
+                user_id=user_id,
+                change=change,
+                source=source,
+                device_id=device_id,
+            )
+
+    async with session.begin():
+        return await _apply_workspace_change_in_tx(
+            session,
+            user_id=user_id,
+            change=change,
+            source=source,
+            device_id=device_id,
+        )
 
 
 async def _validate_parent_and_no_cycle(
@@ -241,6 +509,7 @@ async def _purge_page_and_descendants(
 
     # Purge root page first
     page.parent_id = None
+    page.workspace_id = None
     page.title = ""
     page.icon = None
     page.cover = None
@@ -272,6 +541,7 @@ async def _purge_page_and_descendants(
             if desc.purged:
                 continue
             desc.parent_id = None
+            desc.workspace_id = None
             desc.title = ""
             desc.icon = None
             desc.cover = None
@@ -378,6 +648,11 @@ async def _apply_change_in_tx(
         )
     elif change.cover == "":
         change = change.model_copy(update={"cover": None})
+    # Apps from before workspaces existed send no `workspace_id` key: keep the server's value.
+    if "workspace_id" not in change.model_fields_set:
+        change = change.model_copy(
+            update={"workspace_id": existing.workspace_id if existing is not None else None}
+        )
     cover_err = cover_error(change.cover)
     if cover_err is not None:
         return SyncChangeResultOut(id=change.id, status="rejected", error=cover_err)
@@ -404,6 +679,7 @@ async def _apply_change_in_tx(
                 id=change.id, status="rejected", error="not_found"
             )
 
+        effective_ws: uuid.UUID | None = None
         if not change.purged:
             parent_err = await _validate_parent_and_no_cycle(
                 session,
@@ -415,12 +691,19 @@ async def _apply_change_in_tx(
                 return SyncChangeResultOut(
                     id=change.id, status="rejected", error=parent_err
                 )
+            effective_ws = await _resolve_effective_workspace(
+                session,
+                user_id=user_id,
+                parent_id=change.parent_id,
+                candidate_workspace_id=change.workspace_id,
+            )
 
         seq = await _next_seq(session)
         page = Page(
             id=change.id,
             user_id=user_id,
             parent_id=None if change.purged else change.parent_id,
+            workspace_id=None if change.purged else effective_ws,
             title="" if change.purged else change.title,
             icon=None if change.purged else change.icon,
             cover=None if change.purged else change.cover,
@@ -495,9 +778,18 @@ async def _apply_change_in_tx(
                 id=change.id, status="rejected", error=parent_err
             )
 
+        effective_ws = await _resolve_effective_workspace(
+            session,
+            user_id=user_id,
+            parent_id=change.parent_id,
+            candidate_workspace_id=change.workspace_id,
+        )
+
         prev_trashed = existing.deleted_at is not None
         prev_parent = existing.parent_id
+        prev_ws = existing.workspace_id
         existing.parent_id = change.parent_id
+        existing.workspace_id = effective_ws
         existing.title = change.title
         existing.icon = change.icon
         existing.cover = change.cover
@@ -514,7 +806,11 @@ async def _apply_change_in_tx(
             session, page=existing, device_id=device_id, source=source, now=now
         )
         await _enqueue_index(session, page_id=existing.id, user_id=user_id, now=now)
-        if prev_trashed != (existing.deleted_at is not None) or prev_parent != existing.parent_id:
+        if (
+            prev_trashed != (existing.deleted_at is not None)
+            or prev_parent != existing.parent_id
+            or prev_ws != existing.workspace_id
+        ):
             await _enqueue_descendants(
                 session, root_id=existing.id, user_id=user_id, now=now
             )
@@ -543,6 +839,7 @@ async def _apply_change_in_tx(
     merged_fields = merge_scalar_fields(
         base=FieldSnapshot(
             parent_id=base_rev_row.parent_id,
+            workspace_id=base_rev_row.workspace_id,
             title=base_rev_row.title,
             icon=base_rev_row.icon,
             sort_order=base_rev_row.sort_order,
@@ -553,6 +850,7 @@ async def _apply_change_in_tx(
         ),
         server=FieldSnapshot(
             parent_id=existing.parent_id,
+            workspace_id=existing.workspace_id,
             title=existing.title,
             icon=existing.icon,
             sort_order=existing.sort_order,
@@ -563,6 +861,7 @@ async def _apply_change_in_tx(
         ),
         client=FieldSnapshot(
             parent_id=change.parent_id,
+            workspace_id=change.workspace_id,
             title=change.title,
             icon=change.icon,
             sort_order=change.sort_order,
@@ -602,6 +901,13 @@ async def _apply_change_in_tx(
             id=change.id, status="rejected", error=parent_err
         )
 
+    merged_ws = await _resolve_effective_workspace(
+        session,
+        user_id=user_id,
+        parent_id=merged_fields.parent_id,
+        candidate_workspace_id=merged_fields.workspace_id,
+    )
+
     merged_content, has_conflict = three_way_merge_content(
         base_rev_row.content,
         existing.content,
@@ -610,6 +916,7 @@ async def _apply_change_in_tx(
 
     fields_changed_on_server = (
         existing.parent_id != merged_fields.parent_id
+        or existing.workspace_id != merged_ws
         or existing.title != merged_fields.title
         or existing.icon != merged_fields.icon
         or existing.cover != merged_fields.cover
@@ -620,9 +927,11 @@ async def _apply_change_in_tx(
 
     prev_trashed = existing.deleted_at is not None
     prev_parent = existing.parent_id
+    prev_ws = existing.workspace_id
 
     if not has_conflict:
         existing.parent_id = merged_fields.parent_id
+        existing.workspace_id = merged_ws
         existing.title = merged_fields.title
         existing.icon = merged_fields.icon
         existing.cover = merged_fields.cover
@@ -642,7 +951,11 @@ async def _apply_change_in_tx(
             session, page=existing, device_id=device_id, source=source, now=now
         )
         await _enqueue_index(session, page_id=existing.id, user_id=user_id, now=now)
-        if prev_trashed != (existing.deleted_at is not None) or prev_parent != existing.parent_id:
+        if (
+            prev_trashed != (existing.deleted_at is not None)
+            or prev_parent != existing.parent_id
+            or prev_ws != existing.workspace_id
+        ):
             await _enqueue_descendants(
                 session, root_id=existing.id, user_id=user_id, now=now
             )
@@ -657,6 +970,7 @@ async def _apply_change_in_tx(
     # and create a conflict copy holding the client's content.
     if fields_changed_on_server:
         existing.parent_id = merged_fields.parent_id
+        existing.workspace_id = merged_ws
         existing.title = merged_fields.title
         existing.icon = merged_fields.icon
         existing.cover = merged_fields.cover
@@ -674,7 +988,11 @@ async def _apply_change_in_tx(
             session, page=existing, device_id=device_id, source=source, now=now
         )
         await _enqueue_index(session, page_id=existing.id, user_id=user_id, now=now)
-        if prev_trashed != (existing.deleted_at is not None) or prev_parent != existing.parent_id:
+        if (
+            prev_trashed != (existing.deleted_at is not None)
+            or prev_parent != existing.parent_id
+            or prev_ws != existing.workspace_id
+        ):
             await _enqueue_descendants(
                 session, root_id=existing.id, user_id=user_id, now=now
             )
@@ -691,6 +1009,7 @@ async def _apply_change_in_tx(
         id=uuid.uuid4(),
         user_id=user_id,
         parent_id=existing.parent_id,
+        workspace_id=existing.workspace_id,
         title=_build_conflict_title(change.title, existing.title),
         icon=change.icon,
         cover=change.cover,
@@ -812,11 +1131,26 @@ async def push_changes(
     user_id: uuid.UUID,
     device_id: uuid.UUID,
     changes: list[SyncChangeIn],
+    workspaces: list[SyncWorkspaceChangeIn] | None = None,
 ) -> SyncPushResponse:
+    ws_list = list(workspaces or [])
+    ws_results: list[SyncWorkspaceResultOut] = []
     order = _topological_batch_order(changes)
     results_by_idx: dict[int, SyncChangeResultOut] = {}
 
     async with session.begin():
+        # Apply workspaces first so newly created offline pages can reference them in the same push.
+        for ws_change in ws_list:
+            ws_results.append(
+                await apply_workspace_change(
+                    session,
+                    user_id=user_id,
+                    change=ws_change,
+                    source="app",
+                    device_id=device_id,
+                )
+            )
+
         for idx in order:
             results_by_idx[idx] = await apply_change(
                 session,
@@ -826,12 +1160,20 @@ async def push_changes(
                 device_id=device_id,
             )
 
-        cursor_val = await session.scalar(
+        max_page_seq = await session.scalar(
             select(func.coalesce(func.max(Page.seq), 0)).where(Page.user_id == user_id)
         )
+        max_ws_seq = await session.scalar(
+            select(func.coalesce(func.max(Workspace.seq), 0)).where(Workspace.user_id == user_id)
+        )
+        cursor_val = max(int(max_page_seq or 0), int(max_ws_seq or 0))
 
     ordered_results = [results_by_idx[i] for i in range(len(changes))]
-    return SyncPushResponse(results=ordered_results, cursor=int(cursor_val or 0))
+    return SyncPushResponse(
+        results=ordered_results,
+        workspace_results=ws_results,
+        cursor=cursor_val,
+    )
 
 
 async def pull_pages(
@@ -841,7 +1183,7 @@ async def pull_pages(
     since: int,
     limit: int,
 ) -> SyncPullResponse:
-    rows = list(
+    page_rows = list(
         (
             await session.scalars(
                 select(Page)
@@ -851,13 +1193,56 @@ async def pull_pages(
             )
         ).all()
     )
-    has_more = len(rows) > limit
-    batch = rows[:limit]
-    cursor = batch[-1].seq if batch else since
+    if len(page_rows) > limit:
+        page_batch = page_rows[:limit]
+        cutoff = page_batch[-1].seq
+        ws_batch = list(
+            (
+                await session.scalars(
+                    select(Workspace)
+                    .where(
+                        Workspace.user_id == user_id,
+                        Workspace.seq > since,
+                        Workspace.seq <= cutoff,
+                    )
+                    .order_by(Workspace.seq.asc())
+                )
+            ).all()
+        )
+        return SyncPullResponse(
+            pages=[PageOut.model_validate(p) for p in page_batch],
+            workspaces=[WorkspaceOut.model_validate(w) for w in ws_batch],
+            cursor=cutoff,
+            has_more=True,
+        )
+
+    ws_rows = list(
+        (
+            await session.scalars(
+                select(Workspace)
+                .where(Workspace.user_id == user_id, Workspace.seq > since)
+                .order_by(Workspace.seq.asc())
+                .limit(limit + 1)
+            )
+        ).all()
+    )
+    if len(ws_rows) > limit:
+        ws_batch = ws_rows[:limit]
+        cutoff = ws_batch[-1].seq
+        page_batch = [p for p in page_rows if p.seq <= cutoff]
+        return SyncPullResponse(
+            pages=[PageOut.model_validate(p) for p in page_batch],
+            workspaces=[WorkspaceOut.model_validate(w) for w in ws_batch],
+            cursor=cutoff,
+            has_more=True,
+        )
+
+    seqs = [since] + [p.seq for p in page_rows] + [w.seq for w in ws_rows]
     return SyncPullResponse(
-        pages=[PageOut.model_validate(p) for p in batch],
-        cursor=cursor,
-        has_more=has_more,
+        pages=[PageOut.model_validate(p) for p in page_rows],
+        workspaces=[WorkspaceOut.model_validate(w) for w in ws_rows],
+        cursor=max(seqs),
+        has_more=False,
     )
 
 
@@ -886,12 +1271,78 @@ async def _has_trashed_or_missing_ancestor(
     return False
 
 
+async def list_workspaces(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+) -> list[WorkspaceSummaryOut]:
+    ws_rows = list(
+        (
+            await session.scalars(
+                select(Workspace)
+                .where(Workspace.user_id == user_id, Workspace.purged.is_(False))
+                .order_by(
+                    Workspace.sort_order.asc(),
+                    Workspace.created_at.asc(),
+                    Workspace.id.asc(),
+                )
+            )
+        ).all()
+    )
+    if not ws_rows:
+        return []
+
+    count_sql = text(
+        """
+        WITH RECURSIVE tree AS (
+            SELECT id, workspace_id AS root_ws
+            FROM pages
+            WHERE user_id = :user_id
+              AND parent_id IS NULL
+              AND purged IS FALSE
+              AND deleted_at IS NULL
+              AND workspace_id IS NOT NULL
+            UNION ALL
+            SELECT p.id, t.root_ws
+            FROM pages p
+            JOIN tree t ON p.parent_id = t.id
+            WHERE p.user_id = :user_id
+              AND p.purged IS FALSE
+              AND p.deleted_at IS NULL
+        )
+        SELECT root_ws, COUNT(*)::int AS cnt
+        FROM tree
+        GROUP BY root_ws
+        """
+    )
+    counts = {
+        row.root_ws: int(row.cnt)
+        for row in (await session.execute(count_sql, {"user_id": user_id})).all()
+    }
+    return [
+        WorkspaceSummaryOut(
+            id=ws.id,
+            name=ws.name,
+            icon=ws.icon,
+            sort_order=ws.sort_order,
+            created_at=ws.created_at,
+            updated_at=ws.updated_at,
+            purged=ws.purged,
+            rev=ws.rev,
+            seq=ws.seq,
+            page_count=counts.get(ws.id, 0),
+        )
+        for ws in ws_rows
+    ]
+
+
 async def list_pages(
     session: AsyncSession,
     *,
     user_id: uuid.UUID,
     parent_id: uuid.UUID | None,
     include_trash: bool,
+    workspace_filter: Literal["all", "open"] | uuid.UUID = "all",
 ) -> list[PageSummaryOut]:
     if parent_id is not None and not include_trash:
         if await _has_trashed_or_missing_ancestor(
@@ -923,6 +1374,16 @@ async def list_pages(
     ]
     if not include_trash:
         conditions.append(Page.deleted_at.is_(None))
+    if parent_id is None and workspace_filter != "all":
+        if workspace_filter == "open":
+            live_ws = select(Workspace.id).where(
+                Workspace.user_id == user_id, Workspace.purged.is_(False)
+            )
+            conditions.append(
+                (Page.workspace_id.is_(None)) | (~Page.workspace_id.in_(live_ws))
+            )
+        else:
+            conditions.append(Page.workspace_id == workspace_filter)
 
     stmt = (
         select(Page, child_count_subq.label("child_count"))
@@ -935,6 +1396,7 @@ async def list_pages(
         PageSummaryOut(
             id=page.id,
             parent_id=page.parent_id,
+            workspace_id=page.workspace_id,
             title=page.title,
             icon=page.icon,
             cover=page.cover,
@@ -968,3 +1430,81 @@ async def get_page(
     if page is None:
         raise AppError(404, "not_found", "Page not found.")
     return PageOut.model_validate(page)
+
+
+async def list_revisions(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    page_id: uuid.UUID,
+    limit: int = 200,
+) -> list[RevisionSummaryOut]:
+    """Older versions of a page, newest first. Revisions that changed neither the title nor the text
+    (a move, a new icon) are left out."""
+    await get_page(session, user_id=user_id, page_id=page_id)
+    rows = (
+        await session.execute(
+            select(
+                PageRevision.rev,
+                PageRevision.title,
+                PageRevision.icon,
+                PageRevision.source,
+                PageRevision.created_at,
+                func.char_length(PageRevision.content).label("chars"),
+                func.md5(PageRevision.content).label("digest"),
+            )
+            .where(
+                PageRevision.page_id == page_id,
+                PageRevision.user_id == user_id,
+                PageRevision.purged.is_(False),
+            )
+            .order_by(PageRevision.rev)
+        )
+    ).all()
+    out: list[RevisionSummaryOut] = []
+    last: tuple[str, str] | None = None
+    for r in rows:
+        if (r.title, r.digest) == last:
+            continue
+        last = (r.title, r.digest)
+        out.append(
+            RevisionSummaryOut(
+                rev=r.rev,
+                title=r.title,
+                icon=r.icon,
+                source=r.source,
+                created_at=r.created_at,
+                chars=r.chars,
+            )
+        )
+    out.reverse()
+    return out[:limit]
+
+
+async def get_revision(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    page_id: uuid.UUID,
+    rev: int,
+) -> RevisionOut:
+    await get_page(session, user_id=user_id, page_id=page_id)
+    r = await session.scalar(
+        select(PageRevision).where(
+            PageRevision.page_id == page_id,
+            PageRevision.user_id == user_id,
+            PageRevision.rev == rev,
+            PageRevision.purged.is_(False),
+        )
+    )
+    if r is None:
+        raise AppError(404, "not_found", "That version of the page was not found.")
+    return RevisionOut(
+        rev=r.rev,
+        title=r.title,
+        icon=r.icon,
+        source=r.source,
+        created_at=r.created_at,
+        chars=len(r.content),
+        content=r.content,
+    )

@@ -19,6 +19,7 @@ class FieldSnapshot:
     deleted_at: datetime | None
     purged: bool
     cover: str | None = None
+    workspace_id: Any = None
 
 
 def _norm_value(val: Any) -> Any:
@@ -43,6 +44,7 @@ def merge_scalar_fields(
     merged: dict[str, Any] = {}
     for field in (
         "parent_id",
+        "workspace_id",
         "title",
         "icon",
         "sort_order",

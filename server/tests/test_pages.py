@@ -211,3 +211,55 @@ async def test_search_ai_auth_cors_and_unavailable_ollama(
             assert resp.status_code == 503
             assert resp.json()["error"]["code"] == "ai_unavailable"
             assert resp.headers.get("access-control-allow-origin") == "*"
+
+
+async def test_page_revisions_list_detail_and_isolation(client: AsyncClient) -> None:
+    h_a = {"Authorization": f"Bearer {await _register(client, 'histalice')}"}
+    h_b = {"Authorization": f"Bearer {await _register(client, 'histbob')}"}
+    dev, pid = str(uuid.uuid4()), str(uuid.uuid4())
+    now = _ts(datetime.now(timezone.utc))
+
+    async def push(base_rev: int, title: str, content: str, icon: str | None = None) -> int:
+        change = {
+            "id": pid,
+            "base_rev": base_rev,
+            "parent_id": None,
+            "title": title,
+            "icon": icon,
+            "content": content,
+            "sort_order": 1024.0,
+            "is_favorite": False,
+            "created_at": now,
+            "updated_at": now,
+            "deleted_at": None,
+            "purged": False,
+        }
+        resp = await client.post(
+            "/api/v1/sync/push", json={"device_id": dev, "changes": [change]}, headers=h_a
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["results"][0]["page"]["rev"]
+
+    r1 = await push(0, "Plan", "first\n")
+    r2 = await push(r1, "Plan", "second ✅\n")
+    r3 = await push(r2, "Plan", "second ✅\n", icon="🌿")  # only the icon: not a new version
+    r4 = await push(r3, "Plan", "first\n", icon="🌿")
+
+    resp = await client.get(f"/api/v1/pages/{pid}/revisions", headers=h_a)
+    assert resp.status_code == 200
+    revs = resp.json()["revisions"]
+    assert [r["rev"] for r in revs] == [r4, r2, r1]
+    assert revs[1]["chars"] == len("second ✅\n") and "content" not in revs[1]
+    assert revs[0]["source"] == "app"
+
+    one = await client.get(f"/api/v1/pages/{pid}/revisions/{r2}", headers=h_a)
+    assert one.json()["revision"]["content"] == "second ✅\n"
+    limited = await client.get(f"/api/v1/pages/{pid}/revisions?limit=1", headers=h_a)
+    assert [r["rev"] for r in limited.json()["revisions"]] == [r4]
+
+    assert (await client.get(f"/api/v1/pages/{pid}/revisions/999", headers=h_a)).status_code == 404
+    assert (await client.get(f"/api/v1/pages/{pid}/revisions", headers=h_b)).status_code == 404
+    assert (
+        await client.get(f"/api/v1/pages/{pid}/revisions/{r1}", headers=h_b)
+    ).status_code == 404
+    assert (await client.get(f"/api/v1/pages/{pid}/revisions")).status_code == 401

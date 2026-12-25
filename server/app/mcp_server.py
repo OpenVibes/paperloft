@@ -19,8 +19,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.deps import authenticate_bearer_header
 from app.errors import AppError, error_response
-from app.models import Page, User
-from app.schemas import SyncChangeIn, now_utc_ms
+from app.models import Page, User, Workspace
+from app.schemas import SyncChangeIn, SyncWorkspaceChangeIn, now_utc_ms
 from app.services import ai as ai_service
 from app.services import files as files_service
 from app.services import tables as tables_service
@@ -38,7 +38,8 @@ Use these tools to read, search, organize, and edit the user's nested Markdown n
 Workflow:
 - Before you write, rewrite or reformat anything in the notes, call `get_note_taste` once and follow it: it is the user's own description of how they write notes (structure, formatting, tone, how they think).
 - Use `search_notes` followed by `read_page` to find and inspect relevant notes before editing.
-- Use `list_pages` or `get_page_tree` to browse the page hierarchy.
+- Use `list_workspaces` to see workspaces, `list_pages` or `get_page_tree` to browse the page hierarchy (unassigned pages live in Personal; filter by `workspace_id` as a UUID, workspace name, or `"personal"`).
+- Use `create_workspace`, `update_workspace`, `delete_workspace` (moves its pages safely to Personal without deleting them), and `move_page` (`workspace_id` or `new_parent_id`) to organize pages into, between, or out of workspaces.
 - Prefer `edit_page` for targeted changes (each `old_text` must match uniquely; pass `expected_rev` to prevent overwriting concurrent edits), `append_to_page` to add content to the end of a page or section, and `update_page` when replacing an entire title or body.
 - All page IDs are UUID v4 strings. Always preserve IDs when referencing pages.
 
@@ -205,20 +206,117 @@ async def _next_append_sort_order(
     *,
     user_id: uuid.UUID,
     parent_id: uuid.UUID | None,
+    workspace_id: uuid.UUID | None = None,
 ) -> float:
     parent_filter = (
         Page.parent_id == parent_id if parent_id is not None else Page.parent_id.is_(None)
     )
+    conditions = [
+        Page.user_id == user_id,
+        parent_filter,
+        Page.purged.is_(False),
+    ]
+    if parent_id is None:
+        if workspace_id is None:
+            conditions.append(Page.workspace_id.is_(None))
+        else:
+            conditions.append(Page.workspace_id == workspace_id)
     max_sort = await session.scalar(
-        select(func.max(Page.sort_order)).where(
-            Page.user_id == user_id,
-            parent_filter,
-            Page.purged.is_(False),
-        )
+        select(func.max(Page.sort_order)).where(*conditions)
     )
     if max_sort is None:
         return 1024.0
     return float(max_sort) + 1024.0
+
+
+async def _resolve_workspace_filter(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    raw: str | None,
+    allow_none: bool = True,
+) -> uuid.UUID | Literal["open"] | None:
+    """Resolve a workspace reference: UUID, exact case-insensitive name, or 'personal' (also 'open'/'none')."""
+    if raw is None:
+        return None if allow_none else "open"
+    cleaned = raw.strip()
+    if cleaned == "" or cleaned.lower() in ("open", "none"):
+        return "open"
+    try:
+        ws_uuid = uuid.UUID(cleaned)
+        ws = await session.scalar(
+            select(Workspace).where(
+                Workspace.id == ws_uuid,
+                Workspace.user_id == user_id,
+                Workspace.purged.is_(False),
+            )
+        )
+        if ws is None:
+            raise ToolError(f"Workspace '{ws_uuid}' not found.")
+        return ws.id
+    except ValueError:
+        pass
+
+    matches = list(
+        (
+            await session.scalars(
+                select(Workspace).where(
+                    Workspace.user_id == user_id,
+                    Workspace.purged.is_(False),
+                    func.lower(Workspace.name) == cleaned.lower(),
+                )
+            )
+        ).all()
+    )
+    if not matches:
+        # "Personal" is what the apps call pages in no workspace. A real workspace of that name wins.
+        if cleaned.lower() == "personal":
+            return "open"
+        raise ToolError(f"Workspace '{cleaned}' not found.")
+    if len(matches) > 1:
+        ids = ", ".join(f"`{m.id}`" for m in matches)
+        raise ToolError(f"Multiple workspaces named '{cleaned}'; pass its UUID instead ({ids}).")
+    return matches[0].id
+
+
+async def _resolve_effective_workspace_id(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    parent_id: uuid.UUID | None,
+    workspace_id: uuid.UUID | None,
+) -> uuid.UUID | None:
+    ws_id = workspace_id
+    if parent_id is not None:
+        curr: uuid.UUID | None = parent_id
+        visited: set[uuid.UUID] = set()
+        while curr is not None and len(visited) < 1000:
+            if curr in visited:
+                break
+            visited.add(curr)
+            row = (
+                await session.execute(
+                    select(Page.parent_id, Page.workspace_id).where(
+                        Page.id == curr,
+                        Page.user_id == user_id,
+                        Page.purged.is_(False),
+                    )
+                )
+            ).first()
+            if row is None:
+                break
+            ws_id = row.workspace_id
+            curr = row.parent_id
+    if ws_id is None:
+        return None
+    exists = await session.scalar(
+        select(Workspace.id).where(
+            Workspace.id == ws_id,
+            Workspace.user_id == user_id,
+            Workspace.purged.is_(False),
+        )
+    )
+    return exists
 
 
 class McpAuthASGIApp:
@@ -317,14 +415,259 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
 
     @mcp.tool(
         description=(
+            "List active workspaces with id, icon, name, page_count, sort_order, and rev. "
+            "Pages without a workspace live in Personal."
+        )
+    )
+    async def list_workspaces() -> str:
+        user = _require_user()
+        async with _session_factory()() as session:
+            workspaces = await pages_service.list_workspaces(session, user_id=user.id)
+
+        if not workspaces:
+            return "No workspaces found. All pages are currently in Personal."
+
+        lines: list[str] = []
+        for ws in workspaces:
+            icon_prefix = f"{ws.icon} " if ws.icon else ""
+            lines.append(
+                f"- {icon_prefix}**{ws.name}** "
+                f"(id: `{ws.id}`, pages: {ws.page_count}, rev: {ws.rev}, sort_order: {ws.sort_order})"
+            )
+        return "\n".join(lines)
+
+    @mcp.tool(
+        description="Create a new workspace with a name and optional emoji icon."
+    )
+    async def create_workspace(
+        name: Annotated[str, Field(description="Workspace name (max 120 chars).")],
+        icon: Annotated[
+            str | None,
+            Field(description="Optional single emoji icon."),
+        ] = None,
+    ) -> str:
+        user = _require_user()
+        now = now_utc_ms()
+        new_id = uuid.uuid4()
+        async with _session_factory()() as session:
+            async with session.begin():
+                max_sort = await session.scalar(
+                    select(func.max(Workspace.sort_order)).where(
+                        Workspace.user_id == user.id,
+                        Workspace.purged.is_(False),
+                    )
+                )
+                sort_order = 1024.0 if max_sort is None else float(max_sort) + 1024.0
+                change = SyncWorkspaceChangeIn(
+                    id=new_id,
+                    base_rev=0,
+                    name=name,
+                    icon=icon or None,
+                    sort_order=sort_order,
+                    created_at=now,
+                    updated_at=now,
+                    purged=False,
+                )
+                res = await pages_service.apply_workspace_change(
+                    session,
+                    user_id=user.id,
+                    change=change,
+                    source="mcp",
+                    device_id=None,
+                )
+                if res.status == "rejected" or res.workspace is None:
+                    raise ToolError(res.error or "Failed to create workspace.")
+
+        ws = res.workspace
+        icon_prefix = f"{ws.icon} " if ws.icon else ""
+        return (
+            f"Created workspace {icon_prefix}**{ws.name}**.\n"
+            f"- id: `{ws.id}`\n"
+            f"- rev: {ws.rev}\n"
+            f"- seq: {ws.seq}"
+        )
+
+    @mcp.tool(
+        description=(
+            "Update a workspace's name, icon (pass '' to remove), or order (`after_workspace_id`)."
+        )
+    )
+    async def update_workspace(
+        workspace_id: Annotated[str, Field(description="UUID (or exact name) of the workspace.")],
+        name: Annotated[str | None, Field(description="New workspace name.")] = None,
+        icon: Annotated[
+            str | None,
+            Field(description="New emoji icon (pass '' to clear)."),
+        ] = None,
+        after_workspace_id: Annotated[
+            str | None,
+            Field(description="Optional workspace UUID to place this workspace after (or '' to move first)."),
+        ] = None,
+    ) -> str:
+        user = _require_user()
+        if name is None and icon is None and after_workspace_id is None:
+            raise ToolError(
+                "Provide at least one field to update (name, icon, or after_workspace_id)."
+            )
+        now = now_utc_ms()
+        async with _session_factory()() as session:
+            async with session.begin():
+                resolved = await _resolve_workspace_filter(
+                    session, user_id=user.id, raw=workspace_id, allow_none=False
+                )
+                if resolved == "open" or resolved is None:
+                    raise ToolError("Specify a valid workspace UUID or name.")
+                existing = await session.scalar(
+                    select(Workspace)
+                    .where(
+                        Workspace.id == resolved,
+                        Workspace.user_id == user.id,
+                        Workspace.purged.is_(False),
+                    )
+                    .with_for_update()
+                )
+                if existing is None:
+                    raise ToolError(f"Workspace '{workspace_id}' not found.")
+
+                new_sort = existing.sort_order
+                if after_workspace_id is not None:
+                    siblings = list(
+                        (
+                            await session.scalars(
+                                select(Workspace)
+                                .where(
+                                    Workspace.user_id == user.id,
+                                    Workspace.id != existing.id,
+                                    Workspace.purged.is_(False),
+                                )
+                                .order_by(
+                                    Workspace.sort_order.asc(),
+                                    Workspace.created_at.asc(),
+                                    Workspace.id.asc(),
+                                )
+                            )
+                        ).all()
+                    )
+                    if after_workspace_id.strip() == "":
+                        new_sort = (float(siblings[0].sort_order) - 1024.0) if siblings else 1024.0
+                    else:
+                        after_uuid = _parse_uuid(after_workspace_id, "after_workspace_id")
+                        after_idx = next(
+                            (i for i, s in enumerate(siblings) if s.id == after_uuid),
+                            None,
+                        )
+                        if after_idx is None:
+                            raise ToolError(f"after_workspace_id '{after_uuid}' not found.")
+                        a = float(siblings[after_idx].sort_order)
+                        if after_idx + 1 < len(siblings):
+                            b = float(siblings[after_idx + 1].sort_order)
+                            mid = (a + b) / 2.0
+                            new_sort = mid if (a < mid < b) else (a + 1.0)
+                        else:
+                            new_sort = a + 1024.0
+
+                new_icon = (
+                    existing.icon if icon is None else (None if icon == "" else icon)
+                )
+                change = SyncWorkspaceChangeIn(
+                    id=existing.id,
+                    base_rev=existing.rev,
+                    name=existing.name if name is None else name,
+                    icon=new_icon,
+                    sort_order=new_sort,
+                    created_at=existing.created_at,
+                    updated_at=now,
+                    purged=False,
+                )
+                res = await pages_service.apply_workspace_change(
+                    session,
+                    user_id=user.id,
+                    change=change,
+                    source="mcp",
+                    device_id=None,
+                )
+                if res.status == "rejected" or res.workspace is None:
+                    raise ToolError(res.error or "Failed to update workspace.")
+
+        ws = res.workspace
+        icon_prefix = f"{ws.icon} " if ws.icon else ""
+        return (
+            f"Updated workspace {icon_prefix}**{ws.name}**.\n"
+            f"- id: `{ws.id}`\n"
+            f"- rev: {ws.rev}\n"
+            f"- sort_order: {ws.sort_order}"
+        )
+
+    @mcp.tool(
+        description=(
+            "Delete a workspace. Its pages are never deleted or trashed; they move safely back to Personal."
+        )
+    )
+    async def delete_workspace(
+        workspace_id: Annotated[str, Field(description="UUID (or exact name) of the workspace to delete.")],
+    ) -> str:
+        user = _require_user()
+        now = now_utc_ms()
+        async with _session_factory()() as session:
+            async with session.begin():
+                resolved = await _resolve_workspace_filter(
+                    session, user_id=user.id, raw=workspace_id, allow_none=False
+                )
+                if resolved == "open" or resolved is None:
+                    raise ToolError("Specify a valid workspace UUID or name.")
+                existing = await session.scalar(
+                    select(Workspace)
+                    .where(
+                        Workspace.id == resolved,
+                        Workspace.user_id == user.id,
+                        Workspace.purged.is_(False),
+                    )
+                    .with_for_update()
+                )
+                if existing is None:
+                    raise ToolError(f"Workspace '{workspace_id}' not found.")
+
+                ws_name = existing.name
+                change = SyncWorkspaceChangeIn(
+                    id=existing.id,
+                    base_rev=existing.rev,
+                    name="",
+                    icon=None,
+                    sort_order=existing.sort_order,
+                    created_at=existing.created_at,
+                    updated_at=now,
+                    purged=True,
+                )
+                res = await pages_service.apply_workspace_change(
+                    session,
+                    user_id=user.id,
+                    change=change,
+                    source="mcp",
+                    device_id=None,
+                )
+                if res.status == "rejected" or res.workspace is None:
+                    raise ToolError(res.error or "Failed to delete workspace.")
+
+        return (
+            f"Deleted workspace **{ws_name}** (id: `{res.workspace.id}`). "
+            "All its pages were moved back to Personal."
+        )
+
+    @mcp.tool(
+        description=(
             "List child pages under a parent page (or top-level pages if parent_id is omitted). "
-            "Returns id, icon, title, child_count, and updated_at."
+            "Optionally filter top-level pages by workspace_id (UUID, workspace name, or 'personal'). "
+            "Returns id, icon, title, workspace_id, child_count, and updated_at."
         )
     )
     async def list_pages(
         parent_id: Annotated[
             str | None,
             Field(description="Parent page UUID, or omit/'root' for top-level pages."),
+        ] = None,
+        workspace_id: Annotated[
+            str | None,
+            Field(description="Optional workspace UUID, exact name, or 'personal' (for top-level pages)."),
         ] = None,
         include_trash: Annotated[
             bool,
@@ -334,11 +677,18 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         user = _require_user()
         parsed_parent = _parse_optional_parent_id(parent_id)
         async with _session_factory()() as session:
+            ws_filter: Literal["all", "open"] | uuid.UUID = "all"
+            if workspace_id is not None:
+                resolved = await _resolve_workspace_filter(
+                    session, user_id=user.id, raw=workspace_id
+                )
+                ws_filter = resolved if resolved is not None else "all"
             pages = await pages_service.list_pages(
                 session,
                 user_id=user.id,
                 parent_id=parsed_parent,
                 include_trash=include_trash,
+                workspace_filter=ws_filter,
             )
 
         if not pages:
@@ -350,19 +700,27 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             icon_prefix = f"{p.icon} " if p.icon else ""
             title = p.title or "Untitled"
             trash_tag = " [TRASHED]" if p.deleted_at is not None else ""
+            ws_tag = f", workspace_id: `{p.workspace_id}`" if p.workspace_id else ""
             lines.append(
                 f"- {icon_prefix}**{title}**{trash_tag} "
-                f"(id: `{p.id}`, children: {p.child_count}, updated_at: {_fmt_ts(p.updated_at)})"
+                f"(id: `{p.id}`{ws_tag}, children: {p.child_count}, updated_at: {_fmt_ts(p.updated_at)})"
             )
         return "\n".join(lines)
 
     @mcp.tool(
-        description="Get an indented outline of the page hierarchy with page IDs."
+        description=(
+            "Get an indented outline of the page hierarchy with page IDs. "
+            "When workspaces exist and no root_id or workspace_id is given, groups pages by workspace plus Personal."
+        )
     )
     async def get_page_tree(
         root_id: Annotated[
             str | None,
-            Field(description="Optional root page UUID to start from; omit for full workspace tree."),
+            Field(description="Optional root page UUID to start from; omit for full outline."),
+        ] = None,
+        workspace_id: Annotated[
+            str | None,
+            Field(description="Optional workspace UUID, exact name, or 'personal'."),
         ] = None,
         max_depth: Annotated[
             int,
@@ -373,6 +731,24 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         parsed_root = _parse_optional_parent_id(root_id, "root_id")
 
         async with _session_factory()() as session:
+            ws_rows = list(
+                (
+                    await session.scalars(
+                        select(Workspace)
+                        .where(Workspace.user_id == user.id, Workspace.purged.is_(False))
+                        .order_by(
+                            Workspace.sort_order.asc(),
+                            Workspace.created_at.asc(),
+                            Workspace.id.asc(),
+                        )
+                    )
+                ).all()
+            )
+            ws_filter: uuid.UUID | Literal["open"] | None = None
+            if workspace_id is not None:
+                ws_filter = await _resolve_workspace_filter(
+                    session, user_id=user.id, raw=workspace_id
+                )
             all_rows = list(
                 (
                     await session.scalars(
@@ -391,6 +767,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                 ).all()
             )
 
+        live_ws_ids = {w.id for w in ws_rows}
         by_id: dict[uuid.UUID, Page] = {p.id: p for p in all_rows}
         children_by_parent: dict[uuid.UUID | None, list[Page]] = {}
         for p in all_rows:
@@ -424,18 +801,56 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             if root_page is None:
                 raise ToolError(f"Page '{parsed_root}' not found or is trashed.")
             _walk(root_page, 0)
-        else:
-            top_pages = children_by_parent.get(None, [])
+            return "\n".join(lines) if lines else "No active pages found."
+
+        top_pages = children_by_parent.get(None, [])
+        if ws_filter is not None:
+            if ws_filter == "open":
+                filtered = [p for p in top_pages if p.workspace_id is None or p.workspace_id not in live_ws_ids]
+            else:
+                filtered = [p for p in top_pages if p.workspace_id == ws_filter]
+            if not filtered:
+                return "No active pages found."
+            for p in filtered:
+                _walk(p, 0)
+            return "\n".join(lines)
+
+        # Keep exact flat output when no workspaces exist.
+        if not ws_rows:
             if not top_pages:
                 return "No active pages found."
             for p in top_pages:
                 _walk(p, 0)
+            return "\n".join(lines)
 
-        return "\n".join(lines) if lines else "No active pages found."
+        # Grouped view when workspaces exist.
+        for ws in ws_rows:
+            icon_prefix = f"{ws.icon} " if ws.icon else ""
+            lines.append(f"## {icon_prefix}{ws.name} (workspace_id: `{ws.id}`)")
+            ws_pages = [p for p in top_pages if p.workspace_id == ws.id]
+            if not ws_pages:
+                lines.append("(empty)")
+            else:
+                for p in ws_pages:
+                    _walk(p, 0)
+            lines.append("")
+
+        open_pages = [
+            p for p in top_pages if p.workspace_id is None or p.workspace_id not in live_ws_ids
+        ]
+        lines.append("## Personal")
+        if not open_pages:
+            lines.append("(empty)")
+        else:
+            for p in open_pages:
+                _walk(p, 0)
+
+        return "\n".join(lines).strip()
 
     @mcp.tool(
         description=(
             "Search the user's notes using hybrid (keyword + semantic), keyword, or semantic search. "
+            "Optionally filter by workspace_id (UUID, exact name, or 'personal'). "
             "Returns ranked matches with page_id, title, heading_path, and snippet."
         )
     )
@@ -449,11 +864,24 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             int,
             Field(description="Maximum results to return (1-50, default 10).", ge=1, le=50),
         ] = 10,
+        workspace_id: Annotated[
+            str | None,
+            Field(description="Optional workspace UUID, exact name, or 'personal'."),
+        ] = None,
     ) -> str:
         user = _require_user()
         if not query.strip():
             raise ToolError("query must not be empty.")
         async with _session_factory()() as session:
+            allowed_ids: list[uuid.UUID] | None = None
+            if workspace_id is not None:
+                ws_filter = await _resolve_workspace_filter(
+                    session, user_id=user.id, raw=workspace_id
+                )
+                if ws_filter is not None:
+                    allowed_ids = await search_service.get_workspace_page_ids(
+                        session, user_id=user.id, workspace_filter=ws_filter
+                    )
             hits, effective_mode = await search_service.run_search(
                 session,
                 user_id=user.id,
@@ -464,6 +892,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                 ollama=_ollama(),
                 semantic_enabled=_is_semantic_enabled(),
                 disable_semantic=_disable_semantic,
+                allowed_page_ids=allowed_ids,
             )
 
         if not hits:
@@ -504,6 +933,24 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             except AppError as exc:
                 raise ToolError(exc.message) from exc
 
+            eff_ws_id = await _resolve_effective_workspace_id(
+                session,
+                user_id=user.id,
+                parent_id=page.parent_id,
+                workspace_id=page.workspace_id,
+            )
+            ws_label = "personal"
+            if eff_ws_id is not None:
+                ws = await session.scalar(
+                    select(Workspace).where(
+                        Workspace.id == eff_ws_id,
+                        Workspace.user_id == user.id,
+                        Workspace.purged.is_(False),
+                    )
+                )
+                if ws is not None:
+                    ws_label = f"{(ws.icon + ' ') if ws.icon else ''}{ws.name} (id: `{ws.id}`)"
+
             children = await pages_service.list_pages(
                 session,
                 user_id=user.id,
@@ -520,6 +967,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             f"- icon: {icon_str}",
             f"- cover: {page.cover or 'none'}",
             f"- parent_id: `{parent_str}`",
+            f"- workspace: {ws_label}",
             f"- rev: {page.rev}",
             f"- is_favorite: {str(page.is_favorite).lower()}",
             f"- updated_at: {_fmt_ts(page.updated_at)}",
@@ -548,7 +996,11 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         return "\n".join(header_lines)
 
     @mcp.tool(
-        description="Create a new Markdown note page. Returns the created page's id and rev."
+        description=(
+            "Create a new Markdown note page. Optionally place it inside a workspace (workspace_id as UUID, "
+            "exact name, or 'personal') or under a parent page (sub-pages inherit their parent's workspace). "
+            "Returns the created page's id and rev."
+        )
     )
     async def create_page(
         title: Annotated[str, Field(description="Page title (max 500 chars).")],
@@ -559,6 +1011,10 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         parent_id: Annotated[
             str | None,
             Field(description="Optional parent page UUID (omit for top-level page)."),
+        ] = None,
+        workspace_id: Annotated[
+            str | None,
+            Field(description="Optional workspace UUID, exact name, or 'personal' (ignored when parent_id is given)."),
         ] = None,
         icon: Annotated[
             str | None,
@@ -583,13 +1039,28 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
 
         async with _session_factory()() as session:
             async with session.begin():
+                target_ws: uuid.UUID | None = None
+                if parsed_parent is not None:
+                    target_ws = await _resolve_effective_workspace_id(
+                        session, user_id=user.id, parent_id=parsed_parent, workspace_id=None
+                    )
+                elif workspace_id is not None:
+                    resolved_ws = await _resolve_workspace_filter(
+                        session, user_id=user.id, raw=workspace_id
+                    )
+                    target_ws = None if resolved_ws == "open" else resolved_ws
+
                 sort_order = await _next_append_sort_order(
-                    session, user_id=user.id, parent_id=parsed_parent
+                    session,
+                    user_id=user.id,
+                    parent_id=parsed_parent,
+                    workspace_id=target_ws,
                 )
                 change = SyncChangeIn(
                     id=new_id,
                     base_rev=0,
                     parent_id=parsed_parent,
+                    workspace_id=target_ws,
                     title=title,
                     icon=icon,
                     cover=cover or None,
@@ -612,9 +1083,10 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     raise ToolError(res.error or "Failed to create page.")
 
         p = res.page
+        ws_line = f"\n- workspace_id: `{p.workspace_id}`" if p.workspace_id else ""
         return (
             f"Created page **{p.title or 'Untitled'}**.\n"
-            f"- id: `{p.id}`\n"
+            f"- id: `{p.id}`{ws_line}\n"
             f"- rev: {p.rev}\n"
             f"- seq: {p.seq}"
         )
@@ -694,6 +1166,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     id=existing.id,
                     base_rev=existing.rev,
                     parent_id=existing.parent_id,
+                    workspace_id=existing.workspace_id,
                     title=existing.title if title is None else title,
                     icon=new_icon,
                     cover=existing.cover if cover is None else (cover or None),
@@ -1069,19 +1542,24 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
 
     @mcp.tool(
         description=(
-            "Move a page to a new parent (or top level if new_parent_id is null) "
-            "and optionally place it right after a specific sibling."
+            "Move a page to a workspace (workspace_id = UUID or exact name), out to Personal "
+            "(workspace_id = 'personal'), or under a new parent page (new_parent_id = page UUID). "
+            "Optionally place it right after a specific sibling (`after_page_id`)."
         )
     )
     async def move_page(
         page_id: Annotated[str, Field(description="UUID of the page to move.")],
         new_parent_id: Annotated[
             str | None,
-            Field(description="New parent page UUID, or null/omit for top level."),
+            Field(description="New parent page UUID, or null/omit/'root' for top level."),
+        ] = None,
+        workspace_id: Annotated[
+            str | None,
+            Field(description="Target workspace UUID, exact name, or 'personal' to move out of any workspace."),
         ] = None,
         after_page_id: Annotated[
             str | None,
-            Field(description="Optional sibling UUID under new_parent_id to place this page after."),
+            Field(description="Optional sibling UUID under the destination to place this page after."),
         ] = None,
     ) -> str:
         user = _require_user()
@@ -1108,22 +1586,57 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                 if existing is None:
                     raise ToolError(f"Page '{page_uuid}' not found.")
 
+                if target_parent is not None:
+                    parent_ws = await _resolve_effective_workspace_id(
+                        session, user_id=user.id, parent_id=target_parent, workspace_id=None
+                    )
+                    if workspace_id is not None:
+                        requested_ws = await _resolve_workspace_filter(
+                            session, user_id=user.id, raw=workspace_id
+                        )
+                        req_val = None if requested_ws == "open" else requested_ws
+                        if req_val != parent_ws:
+                            raise ToolError(
+                                "Cannot set workspace_id that differs from new_parent_id's workspace."
+                            )
+                    target_ws: uuid.UUID | None = parent_ws
+                elif workspace_id is not None:
+                    requested_ws = await _resolve_workspace_filter(
+                        session, user_id=user.id, raw=workspace_id
+                    )
+                    target_ws = None if requested_ws == "open" else requested_ws
+                else:
+                    # Keep the page's current workspace if moving to top level without specifying workspace_id.
+                    target_ws = await _resolve_effective_workspace_id(
+                        session,
+                        user_id=user.id,
+                        parent_id=existing.parent_id,
+                        workspace_id=existing.workspace_id,
+                    )
+
                 parent_filter = (
                     Page.parent_id == target_parent
                     if target_parent is not None
                     else Page.parent_id.is_(None)
                 )
+                sibling_conds = [
+                    Page.user_id == user.id,
+                    parent_filter,
+                    Page.id != page_uuid,
+                    Page.purged.is_(False),
+                    Page.deleted_at.is_(None),
+                ]
+                if target_parent is None:
+                    if target_ws is None:
+                        sibling_conds.append(Page.workspace_id.is_(None))
+                    else:
+                        sibling_conds.append(Page.workspace_id == target_ws)
+
                 siblings = list(
                     (
                         await session.scalars(
                             select(Page)
-                            .where(
-                                Page.user_id == user.id,
-                                parent_filter,
-                                Page.id != page_uuid,
-                                Page.purged.is_(False),
-                                Page.deleted_at.is_(None),
-                            )
+                            .where(*sibling_conds)
                             .order_by(
                                 Page.sort_order.asc(),
                                 Page.created_at.asc(),
@@ -1159,6 +1672,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     id=existing.id,
                     base_rev=existing.rev,
                     parent_id=target_parent,
+                    workspace_id=target_ws,
                     title=existing.title,
                     icon=existing.icon,
                     content=existing.content,
@@ -1184,6 +1698,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             f"Moved page **{p.title or 'Untitled'}**.\n"
             f"- id: `{p.id}`\n"
             f"- parent_id: `{p.parent_id or 'root'}`\n"
+            f"- workspace_id: `{p.workspace_id or 'personal'}`\n"
             f"- sort_order: {p.sort_order}\n"
             f"- rev: {p.rev}"
         )
@@ -1311,35 +1826,74 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             f"- seq: {p.seq}"
         )
 
-    @mcp.tool(description="List the most recently updated active pages.")
+    @mcp.tool(
+        description=(
+            "List the most recently updated active pages. "
+            "Optionally filter by workspace_id (UUID, exact name, or 'personal')."
+        )
+    )
     async def list_recent(
         limit: Annotated[
             int,
             Field(description="Number of recent pages to return (1-50, default 10).", ge=1, le=50),
         ] = 10,
+        workspace_id: Annotated[
+            str | None,
+            Field(description="Optional workspace UUID, exact name, or 'personal'."),
+        ] = None,
     ) -> str:
         user = _require_user()
-        sql = text(
-            """
-            WITH RECURSIVE active_pages AS (
-                SELECT id FROM pages
-                WHERE user_id = :user_id AND parent_id IS NULL AND purged IS FALSE AND deleted_at IS NULL
-                UNION ALL
-                SELECT p.id FROM pages p
-                JOIN active_pages ap ON p.parent_id = ap.id
-                WHERE p.user_id = :user_id AND p.purged IS FALSE AND p.deleted_at IS NULL
-            )
-            SELECT p.id, p.title, p.icon, p.updated_at, p.rev
-            FROM pages p
-            WHERE p.id IN (SELECT id FROM active_pages)
-            ORDER BY p.updated_at DESC, p.seq DESC
-            LIMIT :limit
-            """
-        )
         async with _session_factory()() as session:
-            rows = (
-                await session.execute(sql, {"user_id": user.id, "limit": limit})
-            ).all()
+            allowed_ids: list[uuid.UUID] | None = None
+            if workspace_id is not None:
+                ws_filter = await _resolve_workspace_filter(
+                    session, user_id=user.id, raw=workspace_id
+                )
+                if ws_filter is not None:
+                    allowed_ids = await search_service.get_workspace_page_ids(
+                        session, user_id=user.id, workspace_filter=ws_filter
+                    )
+                    if not allowed_ids:
+                        return "No active pages found."
+            if allowed_ids is not None:
+                sql = text(
+                    """
+                    SELECT p.id, p.title, p.icon, p.updated_at, p.rev
+                    FROM pages p
+                    WHERE p.user_id = :user_id
+                      AND p.id = ANY(:allowed_ids)
+                      AND p.purged IS FALSE
+                      AND p.deleted_at IS NULL
+                    ORDER BY p.updated_at DESC, p.seq DESC
+                    LIMIT :limit
+                    """
+                )
+                rows = (
+                    await session.execute(
+                        sql, {"user_id": user.id, "allowed_ids": allowed_ids, "limit": limit}
+                    )
+                ).all()
+            else:
+                sql = text(
+                    """
+                    WITH RECURSIVE active_pages AS (
+                        SELECT id FROM pages
+                        WHERE user_id = :user_id AND parent_id IS NULL AND purged IS FALSE AND deleted_at IS NULL
+                        UNION ALL
+                        SELECT p.id FROM pages p
+                        JOIN active_pages ap ON p.parent_id = ap.id
+                        WHERE p.user_id = :user_id AND p.purged IS FALSE AND p.deleted_at IS NULL
+                    )
+                    SELECT p.id, p.title, p.icon, p.updated_at, p.rev
+                    FROM pages p
+                    WHERE p.id IN (SELECT id FROM active_pages)
+                    ORDER BY p.updated_at DESC, p.seq DESC
+                    LIMIT :limit
+                    """
+                )
+                rows = (
+                    await session.execute(sql, {"user_id": user.id, "limit": limit})
+                ).all()
 
         if not rows:
             return "No active pages found."
@@ -1393,7 +1947,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
     @mcp.tool(
         description=(
             "Ask a natural-language question answered strictly from the user's notes (RAG) with citations. "
-            "Optionally scope the search to a page and its subtree."
+            "Optionally scope the search to a page and its subtree, or to a workspace (UUID, name, or 'personal')."
         )
     )
     async def ask_notes(
@@ -1401,6 +1955,10 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         page_id: Annotated[
             str | None,
             Field(description="Optional page UUID to scope the question to its subtree."),
+        ] = None,
+        workspace_id: Annotated[
+            str | None,
+            Field(description="Optional workspace UUID, exact name, or 'personal'."),
         ] = None,
     ) -> str:
         user = _require_user()
@@ -1413,6 +1971,11 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         )
         cfg = fastapi_app.state.settings
         async with _session_factory()() as session:
+            ws_filter: uuid.UUID | Literal["open"] | None = None
+            if workspace_id is not None:
+                ws_filter = await _resolve_workspace_filter(
+                    session, user_id=user.id, raw=workspace_id
+                )
             try:
                 resp = await ai_service.ask_notes(
                     session,
@@ -1424,6 +1987,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     settings=cfg,
                     semantic_enabled=_is_semantic_enabled(),
                     disable_semantic=_disable_semantic,
+                    workspace_filter=ws_filter,
                 )
             except AppError as exc:
                 raise ToolError(exc.message) from exc

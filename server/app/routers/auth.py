@@ -41,6 +41,8 @@ async def register(
         password=body.password,
         device_name=body.device_name,
         settings=settings,
+        display_name=body.display_name,
+        invite=body.invite,
     )
 
 

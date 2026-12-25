@@ -1,6 +1,6 @@
 # Paperloft Sync Server
 
-Backend sync and API server for Paperloft (Part 1: Auth, Sync, Pages REST, Health, Search/AI schema & stubs).
+Sync, search, AI, MCP and the web app for Paperloft. Open `http://<server>:8800/app/` to write in the browser.
 
 ## Stack
 
@@ -30,6 +30,8 @@ Key settings in `server/.env`:
 | `ALLOW_REGISTRATION` | Allow anyone to call `/api/v1/auth/register` (`false` still allows the very first user) | `false` |
 | `ACCESS_TOKEN_TTL` | Access JWT lifetime in seconds | `3600` |
 | `REFRESH_TOKEN_TTL_DAYS` | Refresh token lifetime in days | `90` |
+| `WEB_SESSION_TTL_DAYS` | How long an unused browser stays signed in | `30` |
+| `ACCOUNT_LINK_TTL_DAYS` | How long an invite or password-reset link works | `7` |
 | `OLLAMA_URL` | Ollama base URL (checked by `/api/v1/health`) | `http://127.0.0.1:11434` |
 | `EMBED_MODEL` | Embedding model name for Part 2 | `bge-m3` |
 | `LLM_MODEL` | LLM model name for Part 2 | `qwen2.5:7b` |
@@ -54,7 +56,7 @@ curl http://127.0.0.1:8800/api/v1/health
 Expected output:
 
 ```json
-{"status":"ok","version":"0.1.0","db":true,"ollama":true}
+{"status":"ok","version":"0.8.0","db":true,"ollama":true}
 ```
 
 View logs:
@@ -63,7 +65,16 @@ View logs:
 docker compose logs -f api
 ```
 
+## Deploying to Another Machine
+
+`./deploy.sh <ssh-host>` copies this folder over SSH, builds, runs the tests in the new image against a
+throwaway database, backs up the real one to `~/backups`, tags the old image and restarts. If a test
+fails, nothing restarts. The machine's own `.env` is kept.
+
 ## Creating the First User & API Tokens
+
+The first account you make at `/app/` becomes the owner. From then on, new people need an invite link:
+Settings → People. The owner also makes password-reset links there.
 
 With `ALLOW_REGISTRATION=false`, either:
 
@@ -118,3 +129,7 @@ Tests run against a separate `notessync_test` database on the Compose `db` servi
 cd server
 docker compose exec api python -m pytest
 ```
+
+The web app's tests: `node --test web-tests/core.test.mjs` needs nothing else. `web-tests/app.test.mjs`
+drives a real browser against a throwaway server filled by `web-tests/seed.mjs`; its first lines say how.
+Never point either at a server with real notes.

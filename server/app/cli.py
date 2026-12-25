@@ -48,11 +48,13 @@ async def _cmd_create_user(username_raw: str, password_stdin: bool) -> int:
                 if existing is not None:
                     print(f"Error: user '{username}' already exists.", file=sys.stderr)
                     return 1
+                has_users = await session.scalar(select(User.id).limit(1))
                 user = User(
                     id=uuid.uuid4(),
                     username=username,
                     password_hash=hash_password(password),
                     created_at=now_utc_ms(),
+                    is_owner=has_users is None,
                 )
                 session.add(user)
                 try:

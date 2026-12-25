@@ -138,6 +138,67 @@ def _highlight_fallback(text_val: str, query: str) -> str | None:
     return pattern.sub(r"<mark>\1</mark>", excerpt)
 
 
+async def get_workspace_page_ids(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    workspace_filter: uuid.UUID | Literal["open"],
+) -> list[uuid.UUID]:
+    """Return active page IDs belonging to the given workspace (or Open)."""
+    if workspace_filter == "open":
+        sql = text(
+            """
+            WITH RECURSIVE tree AS (
+                SELECT p.id FROM pages p
+                WHERE p.user_id = :user_id
+                  AND p.parent_id IS NULL
+                  AND p.purged IS FALSE
+                  AND p.deleted_at IS NULL
+                  AND (
+                      p.workspace_id IS NULL
+                      OR NOT EXISTS (
+                          SELECT 1 FROM workspaces w
+                          WHERE w.id = p.workspace_id
+                            AND w.user_id = :user_id
+                            AND w.purged IS FALSE
+                      )
+                  )
+                UNION ALL
+                SELECT c.id FROM pages c
+                JOIN tree t ON c.parent_id = t.id
+                WHERE c.user_id = :user_id
+                  AND c.purged IS FALSE
+                  AND c.deleted_at IS NULL
+            )
+            SELECT id FROM tree
+            """
+        )
+        return list((await session.scalars(sql, {"user_id": user_id})).all())
+
+    sql = text(
+        """
+        WITH RECURSIVE tree AS (
+            SELECT p.id FROM pages p
+            WHERE p.user_id = :user_id
+              AND p.parent_id IS NULL
+              AND p.workspace_id = :ws_id
+              AND p.purged IS FALSE
+              AND p.deleted_at IS NULL
+            UNION ALL
+            SELECT c.id FROM pages c
+            JOIN tree t ON c.parent_id = t.id
+            WHERE c.user_id = :user_id
+              AND c.purged IS FALSE
+              AND c.deleted_at IS NULL
+        )
+        SELECT id FROM tree
+        """
+    )
+    return list(
+        (await session.scalars(sql, {"user_id": user_id, "ws_id": workspace_filter})).all()
+    )
+
+
 async def get_subtree_page_ids(
     session: AsyncSession,
     *,

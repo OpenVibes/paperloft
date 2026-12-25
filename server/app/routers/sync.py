@@ -23,6 +23,7 @@ async def sync_push(
         user_id=current_user.id,
         device_id=body.device_id,
         changes=body.changes,
+        workspaces=body.workspaces,
     )
 
 

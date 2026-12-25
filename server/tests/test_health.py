@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import Settings
 from app.models import IndexQueue, Page, User
 from app.services.auth import hash_password
 
@@ -16,7 +17,7 @@ async def test_health_ok(client: AsyncClient) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ok"
-    assert body["version"] == "0.4.0"
+    assert body["version"] == Settings.model_fields["app_version"].default
     assert body["db"] is True
     assert isinstance(body["ollama"], bool)
     assert body["index_pending"] == 0
@@ -66,7 +67,7 @@ async def test_health_alias_unreachable_ollama_and_pending_count(
         body = resp.json()
         assert body == {
             "status": "ok",
-            "version": "0.4.0",
+            "version": Settings.model_fields["app_version"].default,
             "db": True,
             "ollama": False,
             "index_pending": 1,

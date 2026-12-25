@@ -5,6 +5,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
+from typing import Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +24,12 @@ from app.schemas import (
 )
 from app.services.ollama import OllamaClient, OllamaUnavailableError, model_in_tags
 from app.services import taste as taste_service
-from app.services.search import SearchHit, get_subtree_page_ids, run_search
+from app.services.search import (
+    SearchHit,
+    get_subtree_page_ids,
+    get_workspace_page_ids,
+    run_search,
+)
 
 _CITATION_GROUP_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
@@ -145,11 +151,16 @@ async def _retrieve_ask_hits(
     ollama: OllamaClient,
     semantic_enabled: bool,
     disable_semantic: Callable[[], None] | None,
+    workspace_filter: uuid.UUID | Literal["open"] | None = None,
 ) -> list[SearchHit]:
     allowed_ids: list[uuid.UUID] | None = None
     if page_id is not None:
         allowed_ids = await get_subtree_page_ids(
             session, user_id=user_id, root_page_id=page_id
+        )
+    elif workspace_filter is not None:
+        allowed_ids = await get_workspace_page_ids(
+            session, user_id=user_id, workspace_filter=workspace_filter
         )
 
     hits, _mode = await run_search(
@@ -181,6 +192,7 @@ async def ask_notes(
     settings: Settings,
     semantic_enabled: bool,
     disable_semantic: Callable[[], None] | None = None,
+    workspace_filter: uuid.UUID | Literal["open"] | None = None,
 ) -> AskResponse:
     hits = await _retrieve_ask_hits(
         session,
@@ -191,6 +203,7 @@ async def ask_notes(
         ollama=ollama,
         semantic_enabled=semantic_enabled,
         disable_semantic=disable_semantic,
+        workspace_filter=workspace_filter,
     )
 
     if not hits:
@@ -228,6 +241,7 @@ async def prepare_ask_stream(
     settings: Settings,
     semantic_enabled: bool,
     disable_semantic: Callable[[], None] | None = None,
+    workspace_filter: uuid.UUID | Literal["open"] | None = None,
 ) -> AsyncIterator[str]:
     hits = await _retrieve_ask_hits(
         session,
@@ -238,6 +252,7 @@ async def prepare_ask_stream(
         ollama=ollama,
         semantic_enabled=semantic_enabled,
         disable_semantic=disable_semantic,
+        workspace_filter=workspace_filter,
     )
 
     if not hits:

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.db import get_session
 from app.deps import get_app_settings, get_current_user
+from app.errors import AppError
 from app.models import User
 from app.schemas import (
     AiStatusResponse,
@@ -56,6 +57,22 @@ def _disable_semantic_cb(request: Request):
     return _disable
 
 
+def _parse_optional_workspace(raw: str | None) -> uuid.UUID | Literal["open"] | None:
+    if raw is None or raw.strip() == "":
+        return None
+    cleaned = raw.strip()
+    if cleaned.lower() in ("personal", "open", "none"):
+        return "open"
+    try:
+        return uuid.UUID(cleaned)
+    except ValueError as exc:
+        raise AppError(
+            422,
+            "invalid_request",
+            "workspace_id must be 'personal' or a valid UUID.",
+        ) from exc
+
+
 @router.get("/search", response_model=SearchResponse)
 async def search_notes(
     request: Request,
@@ -63,10 +80,17 @@ async def search_notes(
     mode: Literal["hybrid", "keyword", "semantic"] = Query(default="hybrid"),
     limit: int = Query(default=20, ge=1, le=100),
     include_trash: bool = Query(default=False),
+    workspace_id: str | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_app_settings),
 ) -> SearchResponse:
+    ws_filter = _parse_optional_workspace(workspace_id)
+    allowed_ids: list[uuid.UUID] | None = None
+    if ws_filter is not None:
+        allowed_ids = await search_service.get_workspace_page_ids(
+            session, user_id=current_user.id, workspace_filter=ws_filter
+        )
     ollama = _get_ollama(request, settings)
     hits, effective_mode = await search_service.run_search(
         session,
@@ -78,6 +102,7 @@ async def search_notes(
         ollama=ollama,
         semantic_enabled=_is_semantic_enabled(request),
         disable_semantic=_disable_semantic_cb(request),
+        allowed_page_ids=allowed_ids,
     )
     return search_service.hits_to_search_response(hits, effective_mode)
 
@@ -113,6 +138,7 @@ async def ai_ask(
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_app_settings),
 ):
+    ws_filter = _parse_optional_workspace(body.workspace_id)
     ollama = _get_ollama(request, settings)
     if stream:
         event_iter = await ai_service.prepare_ask_stream(
@@ -125,6 +151,7 @@ async def ai_ask(
             settings=settings,
             semantic_enabled=_is_semantic_enabled(request),
             disable_semantic=_disable_semantic_cb(request),
+            workspace_filter=ws_filter,
         )
         return StreamingResponse(
             event_iter,
@@ -145,6 +172,7 @@ async def ai_ask(
         settings=settings,
         semantic_enabled=_is_semantic_enabled(request),
         disable_semantic=_disable_semantic_cb(request),
+        workspace_filter=ws_filter,
     )
 
 
