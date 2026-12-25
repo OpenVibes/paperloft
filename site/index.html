@@ -4,287 +4,234 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Paperloft: your notes, under your own roof</title>
-<meta name="description" content="A self-hosted, offline-first notes app for macOS and Android. Sync through your own server, search by meaning, ask questions of your notes, and let Claude edit them through MCP.">
-<meta name="theme-color" content="#2A3BD6">
-<meta property="og:title" content="Paperloft">
-<meta property="og:description" content="Your notes, under your own roof. Offline-first notes for Mac and Android, synced through your own server, with local AI and an MCP server for Claude.">
-<meta property="og:image" content="https://paperloft.servewell.site/images/mac-table.png">
+<meta name="description" content="A notes app for Mac, Android and the browser that syncs through a server you run. Works offline, answers questions from your own notes, and lets Claude edit them through MCP. Free and open source.">
+<meta name="theme-color" content="#192241">
+<meta property="og:title" content="Paperloft: your notes, under your own roof">
+<meta property="og:description" content="Notes for Mac, Android and the browser, synced through a server you run. Works offline, with local AI and an MCP server for Claude.">
+<meta property="og:image" content="https://paperloft.servewell.site/assets/og.jpg">
+<meta property="og:url" content="https://paperloft.servewell.site/">
 <meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to the page</a>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="26" height="26">Paperloft</a>
+    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">Paperloft</a>
     <nav aria-label="Main">
-      <a href="./" aria-current="page">Home</a>
-      <a href="#film">Film</a>
-      <a href="product.html">Product</a>
-      <a href="readmes.html">README variants</a>
-      <a class="gh" href="https://github.com/OpenVibes/paperloft">GitHub</a>
+      <a class="wide" href="#phone">Android</a>
+      <a class="wide" href="#claude">Claude</a>
+      <a class="wide" href="product.html">Everything it does</a>
+      <a class="wide" href="https://github.com/OpenVibes/paperloft">GitHub</a>
+      <a class="nav-cta" href="#download">Download</a>
     </nav>
   </div>
 </header>
 
-<main>
-  <section class="hero">
-    <div class="wrap">
-      <h1>Notes on your own server that your AI can read.</h1>
-      <p class="lede">Paperloft is a Notion-style notes app for Mac and Android that keeps working offline, syncs through a server you run, and lets Claude search and edit your pages through MCP.</p>
-      <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-mac.dmg">Download for Mac</a>
-        <a class="btn btn-ghost" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-android.apk">Android APK</a>
-        <a class="btn btn-ghost" href="product.html">See how it works</a>
+<main id="main">
+  <section class="hero" aria-label="Paperloft">
+    <div class="cover" id="cover"><img src="images/covers/harbour.webp" alt="" width="2400" height="900" fetchpriority="high"></div>
+    <div class="wrap hero-grid">
+      <div class="page">
+        <div class="page-icon" id="page-icon"><img src="assets/logo.svg" alt="" width="104" height="104"></div>
+        <h1>Your notes, under your own roof.</h1>
+        <p class="lede">Paperloft is a notes app for Mac, Android and the browser. It syncs through a server you run, keeps working offline, and lets Claude work on your pages too.</p>
+        <div class="actions">
+          <a class="btn btn-ink" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-mac.dmg">Download for Mac</a>
+          <a class="btn btn-line" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-android.apk">Get the Android app</a>
+        </div>
+
+        <div class="try" id="try">
+          <h2>This page is a note. Try it.</h2>
+          <ul class="todos" id="list-page">
+            <li class="done"><button type="button" role="checkbox" aria-checked="true"></button><span>Move the notes onto my own server</span></li>
+            <li><button type="button" role="checkbox" aria-checked="false"></button><span>Tick this and watch the phone</span></li>
+            <li><button type="button" role="checkbox" aria-checked="false"></button><span>Take the phone offline, then change both</span></li>
+          </ul>
+          <form id="add" class="add"><label class="sr" for="add-text">Add a line</label><input id="add-text" maxlength="42" autocomplete="off" placeholder="Write a line and press Enter"></form>
+          <div class="covers" role="group" aria-label="Change this page's cover">
+            <span class="covers-name" id="cover-name">Cover: Harbour</span>
+            <div class="swatches" id="swatches"></div>
+          </div>
+        </div>
       </div>
-      <p class="fine">Free and open source under the MIT license. macOS 14+ on Apple silicon, Android 10+.</p>
 
-      <div class="stage" id="stage" aria-label="Animation: Claude adds an item to a note and it appears on the Mac and the phone">
-        <div class="pane term">
-          <div class="pane-bar"><span class="dots"><i></i><i></i><i></i></span>Claude Code</div>
-          <div class="term-body" id="term" aria-live="polite">
-            <div class="prompt" id="t-prompt"></div>
-            <div class="tool" id="t-tool" hidden>● notessync · <b>edit_page</b> Groceries</div>
-            <div class="ok" id="t-ok" hidden>Applied 1 edit. rev 4, synced to 2 devices.</div>
-          </div>
-        </div>
-
-        <div class="pane">
-          <div class="pane-bar"><span class="dots"><i></i><i></i><i></i></span>Paperloft for Mac<span class="status" id="mac-status">Synced</span></div>
-          <div class="note">
-            <div class="emoji" aria-hidden="true">🧺</div>
-            <h3>Groceries</h3>
-            <ul class="todo">
-              <li class="done">Oat milk</li>
-              <li>Eggs</li>
-              <li>Basil</li>
-              <li class="new" data-new>Sourdough bread</li>
-            </ul>
-            <p class="meta">Written on the Mac. Edited from anywhere.</p>
-          </div>
-        </div>
-
-        <div class="pane phone">
+      <div class="phone-side">
+        <div class="phone live" aria-label="The same note on a phone">
           <div class="screen">
-            <div class="pane-bar"><span class="status" id="phone-status">Synced</span></div>
-            <div class="note">
-              <h3>🧺 Groceries</h3>
-              <ul class="todo">
-                <li class="done">Oat milk</li>
-                <li>Eggs</li>
-                <li>Basil</li>
-                <li class="new" data-new>Sourdough bread</li>
-              </ul>
-            </div>
+            <div class="p-cover" id="p-cover"><img src="images/covers/harbour.webp" alt="" width="2400" height="900"></div>
+            <img class="p-icon" src="assets/logo.svg" alt="" width="46" height="46">
+            <p class="p-title">Moving in</p>
+            <p class="p-status" id="p-status" aria-live="polite">Synced just now</p>
+            <ul class="todos" id="list-phone">
+              <li class="done"><button type="button" role="checkbox" aria-checked="true"></button><span>Move the notes onto my own server</span></li>
+              <li><button type="button" role="checkbox" aria-checked="false"></button><span>Tick this and watch the phone</span></li>
+              <li><button type="button" role="checkbox" aria-checked="false"></button><span>Take the phone offline, then change both</span></li>
+            </ul>
           </div>
         </div>
-      </div>
-      <button class="replay" id="replay" type="button">Play again</button>
-    </div>
-  </section>
-
-  <section class="band film-band" id="film" aria-label="Paperloft launch film">
-    <div class="wrap">
-      <p class="film-kicker">Launch film</p>
-      <h2>Sixty seconds, start to sync.</h2>
-      <p class="intro">Writing offline on a Mac and phone, searching by meaning, and letting Claude edit a page over MCP.</p>
-      <figure class="film-sheet" id="film-sheet">
-        <div class="pane-bar">
-          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span>Paperloft · Launch film</span>
-          <span class="status">01:02 · Music only</span>
-        </div>
-        <div class="film-stage" id="film-stage">
-          <video id="film-video" controls preload="none" playsinline poster="assets/film-poster.jpg" width="1920" height="1080" aria-label="Paperloft launch film: sixty-two second music-only product demo">
-            <source src="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4" type="video/mp4">
-            <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">Watch the Paperloft launch film (MP4)</a>
-          </video>
-          <button class="film-play" id="film-play" type="button" aria-label="Play Paperloft launch film">
-            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M7.5 5.2v13.6a1 1 0 0 0 1.52.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 7.5 5.2Z"/></svg>
-          </button>
-        </div>
-        <figcaption class="film-cap">
-          <span>62 seconds, music only · Recorded on macOS and Android with demo notes.</span>
-          <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">Open MP4 ↗</a>
-        </figcaption>
-        <p class="film-err" id="film-err" hidden>Film isn’t online yet — <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">open Paperloft_demo.mp4 directly</a>.</p>
-      </figure>
-    </div>
-  </section>
-
-  <section class="band">
-    <div class="wrap">
-      <h2>One notebook, three ways in.</h2>
-      <p class="intro">Every device keeps a full local copy and talks to the same server. An edit from the Mac, the phone or Claude is just another change, so they all end up with the same page.</p>
-      <div class="three">
-        <div>
-          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div>
-          <h3>A native Mac app</h3>
-          <p>A block editor with Markdown shortcuts and a slash menu, PDFs you read inside the page, a page tree you can drag around, and Cmd+K to jump anywhere.</p>
-        </div>
-        <div>
-          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></div>
-          <h3>An Android app</h3>
-          <p>The same pages and editor on your phone. Edit with no signal and it syncs in the background once you're back online.</p>
-        </div>
-        <div>
-          <div class="glyph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l5-5-5-5M12 19h8"/></svg></div>
-          <h3>Your AI, through MCP</h3>
-          <p>Claude Code or Claude Desktop gets 20 tools to search, read, create and edit pages, and to build tables. Its edits sync like anyone else's.</p>
-        </div>
+        <button type="button" class="wifi" id="wifi" role="switch" aria-checked="true"><i aria-hidden="true"></i><span>Phone is online</span></button>
       </div>
     </div>
   </section>
 
-  <section class="band">
-    <div class="wrap split">
+  <section class="band offline">
+    <div class="wrap two">
+      <h2>Offline is just a slower kind of sync.</h2>
       <div>
-        <h2>Offline is the normal case.</h2>
-        <p class="intro">Each keystroke is saved on the device first. When the server is reachable, edits are pushed and merged line by line, the way git merges code.</p>
-        <p style="color:var(--slate);max-width:52ch;margin:0">If two devices change the same line, nothing is thrown away: the server keeps one version and saves the other as a conflict copy right next to the page, marked so you can't miss it.</p>
-      </div>
-      <div class="merge" aria-label="Example of a line-by-line merge">
-        <div><div class="who">Phone, offline</div>- [x] Oat milk<br><span class="chg">- [x] Eggs</span><br>- [ ] Basil</div>
-        <div><div class="who">Original</div>- [x] Oat milk<br>- [ ] Eggs<br>- [ ] Basil</div>
-        <div><div class="who">Claude</div>- [x] Oat milk<br>- [ ] Eggs<br>- [ ] Basil<br><span class="chg">- [ ] Bread</span></div>
-        <div class="result"><div class="who">After sync, on every device</div>- [x] Oat milk<br><span class="chg">- [x] Eggs</span><br>- [ ] Basil<br><span class="chg">- [ ] Bread</span></div>
+        <p>Every device holds a full copy and saves each keystroke there first. When the server is in reach again, both sides are merged line by line, the way git merges code.</p>
+        <p>If two devices change the same line, one version stays on the page and the other is saved right beside it as a conflict copy. Nothing you wrote gets thrown away.</p>
       </div>
     </div>
   </section>
 
-  <section class="band">
-    <div class="wrap split flip">
-      <div>
-        <h2>Ask your notes a question.</h2>
-        <p class="intro">The server splits every page into sections and indexes them for both words and meaning. Search finds the page even when you don't remember the exact phrase.</p>
-        <div class="answer">
-          <p class="q">What did we decide about the launch date?</p>
-          <p>The launch moved to the second week of March so the Android build could catch up <sup><a href="#">1</a></sup>, and the release notes are due the Friday before <sup><a href="#">2</a></sup>.</p>
-          <ol><li>Meeting notes › Weekly sync</li><li>Projects › Launch checklist</li></ol>
-        </div>
-        <p style="color:var(--slate);font-size:14px;margin-top:12px">An example answer. Ask AI cites the pages it used, and says so when your notes don't contain the answer.</p>
-      </div>
-      <img class="shot" src="images/mac-ai.png" alt="The Mac app with the Ask AI panel open, showing an answer with numbered sources" loading="lazy" width="1600" height="1025">
-    </div>
-  </section>
-
-  <section class="band" aria-label="Tables">
-    <div class="wrap split">
-      <div>
-        <h2>Tables that stay tables.</h2>
-        <p class="intro">Type <code>/table</code> and you get a real grid: click a cell to edit it, Tab to the next one, right-click to add rows and columns or align a column. Drag a column's edge in the header to resize it, or make a cell a checkbox you can tick. On the phone it's a tap and the keyboard's Next key.</p>
-        <p style="color:var(--slate);max-width:52ch;margin:0">Ask Claude for a comparison and it builds one with <code>create_table</code>, then edits single cells with <code>update_table</code>. Underneath it's a plain Markdown table, written the same way by every app.</p>
-      </div>
-      <img class="shot" src="images/mac-table.png" alt="A Reading plan page in the Mac app with a four-column table of books, pages, ratings and status, and Ask AI answering with a table" loading="lazy" width="1600" height="1025">
-    </div>
-  </section>
-
-  <section class="band">
+  <section class="sun" id="phone">
     <div class="wrap">
-      <h2>Runs on a machine you already have.</h2>
-      <p class="intro">The server is a Docker Compose stack: the API and PostgreSQL. AI runs on Ollama on the same machine, so your notes never leave your network.</p>
+      <div class="sun-head">
+        <h2>The Android app, drawn again from the first screen.</h2>
+        <p>Pages open edge to edge under their cover. Undo works on everything, workspaces are one swipe away, and each page remembers its older versions.</p>
+      </div>
+    </div>
+    <div class="phones" tabindex="0" role="group" aria-label="Screens of the Android app">
+      <figure><div class="phone"><img src="images/phone-home.webp" width="640" height="1422" loading="lazy" alt="Home screen: search, workspace filters, favourite pages with their covers and today's notes"></div><figcaption>Home</figcaption></figure>
+      <figure><div class="phone"><img src="images/phone-page.webp" width="640" height="1422" loading="lazy" alt="A trip page with a harbour cover, a checklist, a tip and a table of places to eat"></div><figcaption>A page</figcaption></figure>
+      <figure><div class="phone"><img src="images/phone-sidebar.webp" width="640" height="1422" loading="lazy" alt="The sidebar with three workspaces, Studio, Garden and Reading, and Personal below them"></div><figcaption>Workspaces</figcaption></figure>
+      <figure><div class="phone"><img src="images/phone-covers.webp" width="640" height="1422" loading="lazy" alt="The cover picker with geometric, nature and space pictures"></div><figcaption>Eighteen drawn covers</figcaption></figure>
+      <figure><div class="phone"><img src="images/phone-dark-page.webp" width="640" height="1422" loading="lazy" alt="A page about Saturn in dark mode"></div><figcaption>At night</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="band desk">
+    <div class="wrap">
+      <div class="desk-head">
+        <h2>The same pages at your desk.</h2>
+        <div class="tabs" role="tablist" aria-label="Desktop apps">
+          <button role="tab" type="button" id="tab-mac" aria-controls="pan-mac" aria-selected="true">Mac</button>
+          <button role="tab" type="button" id="tab-web" aria-controls="pan-web" aria-selected="false" tabindex="-1">Browser</button>
+          <button role="tab" type="button" id="tab-ask" aria-controls="pan-ask" aria-selected="false" tabindex="-1">Tables and Ask AI</button>
+        </div>
+      </div>
+      <div class="pans">
+        <figure id="pan-mac" role="tabpanel" aria-labelledby="tab-mac"><img src="images/mac-page.webp" width="1920" height="1230" alt="The Mac app: page tree on the left, a page with a harbour cover, lists and tasks on the right"><figcaption>A native Mac app. Markdown as you type, <kbd>/</kbd> for every block, <kbd>⌘K</kbd> to jump to a page, <kbd>⌘Z</kbd> for anything you did.</figcaption></figure>
+        <figure id="pan-web" role="tabpanel" aria-labelledby="tab-web"><img src="images/web-page.webp" width="1920" height="1214" loading="lazy" alt="Paperloft in a browser, showing the trip page with its cover, checklist and table"><figcaption>Your server also serves the web app. Open it on any computer, and invite the people you share the server with. Each gets their own notes.</figcaption></figure>
+        <figure id="pan-ask" role="tabpanel" aria-labelledby="tab-ask"><img src="images/mac-table.webp" width="1920" height="1230" loading="lazy" alt="A reading plan table in the Mac app, with Ask AI recommending which book to start and citing the page"><figcaption>Real tables with checkboxes and columns you can drag. Ask AI answers only from your notes, with the page it used. The model runs on your server.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="band history">
+    <div class="wrap two">
+      <div>
+        <h2>Go back to how a page was.</h2>
+        <p>Every synced change leaves a version behind, whether it came from you, your phone or an agent. Drag back, read it, and bring it back if it was better.</p>
+      </div>
+      <div class="hist" id="hist">
+        <div class="hist-page">
+          <p class="hist-title">🍞 Sourdough, attempt nine</p>
+          <div id="hist-text">
+            <p>75% water, a longer rest, and finally an open crumb.</p>
+            <p>Bake 20 minutes with the lid on, 22 without.</p>
+            <p>Next time: a pinch more salt.</p>
+          </div>
+        </div>
+        <div class="hist-bar">
+          <label for="hist-range" id="hist-when">Now</label>
+          <input type="range" id="hist-range" min="0" max="4" value="4" step="1" aria-describedby="hist-when">
+          <button type="button" id="hist-restore" class="btn btn-ink small" disabled>Restore</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="night" id="claude">
+    <div class="wrap">
+      <div class="two night-head">
+        <h2>Hand the tidying to Claude.</h2>
+        <p>Your server speaks MCP, so Claude Code, Claude Desktop or any other client gets 24 tools for your notes. Its edits go through the same sync as yours, and you can undo them from the page's history.</p>
+      </div>
+      <div class="ask-row" role="group" aria-label="Example requests">
+        <button type="button" data-ask="0" aria-pressed="true">Add bread to my groceries</button>
+        <button type="button" data-ask="1" aria-pressed="false">Compare the two flats in a table</button>
+        <button type="button" data-ask="2" aria-pressed="false">Which plants need water today?</button>
+      </div>
+      <div class="agent">
+        <div class="term" id="term" aria-live="polite">
+          <p class="t-you">Add bread to my groceries</p>
+          <p class="t-tool"><b>search_notes</b> groceries</p>
+          <p class="t-tool"><b>edit_page</b> Groceries</p>
+          <p class="t-out">Added “Sourdough bread” under Basil.</p>
+        </div>
+        <div class="sheet" id="sheet">
+          <p class="sheet-title">🧺 Groceries</p>
+          <ul class="todos plain"><li class="done"><i></i><span>Oat milk</span></li><li><i></i><span>Eggs</span></li><li><i></i><span>Basil</span></li><li class="fresh"><i></i><span>Sourdough bread</span></li></ul>
+        </div>
+      </div>
+      <p class="fine">Example requests, made up for this page.</p>
+    </div>
+  </section>
+
+  <section class="band film" id="film">
+    <div class="wrap">
+      <div class="film-head">
+        <h2>One minute of it working.</h2>
+        <p>Writing offline, searching by meaning, and Claude editing a page. Filmed with an earlier version, so the apps look a little different now.</p>
+      </div>
+      <div class="film-stage" id="film-stage">
+        <video id="film-video" controls preload="none" playsinline poster="assets/film-poster.jpg" width="1920" height="1080" aria-label="Paperloft film, 62 seconds, music only">
+          <source src="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4" type="video/mp4">
+        </video>
+        <button class="film-play" id="film-play" type="button" aria-label="Play the film"><svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path fill="currentColor" d="M7.5 5.2v13.6a1 1 0 0 0 1.52.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 7.5 5.2Z"/></svg></button>
+      </div>
+      <p class="fine" id="film-err" hidden>The film didn't load. <a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft_demo.mp4">Open the MP4</a> instead.</p>
+    </div>
+  </section>
+
+  <section class="band setup" id="setup">
+    <div class="wrap">
+      <div class="two">
+        <h2>Set it up on a machine you own.</h2>
+        <p>Any computer that stays on will do, with Docker and <a href="https://ollama.com">Ollama</a>. Notes, files and AI all stay on it. There is no cloud account and no telemetry.</p>
+      </div>
       <ol class="steps">
-        <li><div><h3>Pull the two models</h3><pre class="cmd">ollama pull bge-m3
+        <li><h3>Fetch the two models</h3><div class="cmd"><pre>ollama pull bge-m3
 ollama pull qwen2.5:7b</pre></div></li>
-        <li><div><h3>Start the server</h3><pre class="cmd">git clone https://github.com/OpenVibes/paperloft
-cd paperloft/server && cp .env.example .env   <span class="c"># set POSTGRES_PASSWORD and JWT_SECRET</span>
-docker compose up -d --build</pre></div></li>
-        <li><div><h3>Install the apps and create your account</h3><p style="margin:0;color:var(--slate)">Open the app, enter <code>http://my-server:8800</code>, and choose Create account. The first account is always allowed.</p></div></li>
-        <li><div><h3>Connect Claude</h3><pre class="cmd">claude mcp add --transport http notessync http://my-server:8800/mcp \
-  --header "Authorization: Bearer nsk_..."</pre><p style="margin:8px 0 0;color:var(--slate)">Create the token in Settings → AI access. On the Mac, one button runs this for you.</p></div></li>
+        <li><h3>Get the server</h3><div class="cmd"><pre>git clone https://github.com/OpenVibes/paperloft
+cd paperloft/server &amp;&amp; cp .env.example .env</pre></div><p>In <code>.env</code>, set <code>POSTGRES_PASSWORD</code>, the same password inside <code>DATABASE_URL</code>, and <code>JWT_SECRET</code>.</p></li>
+        <li><h3>Start it</h3><div class="cmd"><pre>docker compose up -d --build</pre></div><p>Open <code>http://my-server:8800/app/</code> and create your account. The first one owns the server. Then sign in on the Mac and the phone with the same address.</p></li>
+        <li><h3>Let Claude in, if you like</h3><div class="cmd"><pre>claude mcp add --transport http notessync \
+  http://my-server:8800/mcp \
+  --header "Authorization: Bearer nsk_..."</pre></div><p>Make the key in Settings → AI access.</p></li>
       </ol>
+      <p class="note">Paperloft talks plain HTTP. Keep it on a private network such as Tailscale or WireGuard, not on the open internet.</p>
     </div>
   </section>
 
-  <section class="band" id="download">
+  <section class="get" id="download">
     <div class="wrap">
-      <h2>Download</h2>
-      <p class="intro">Version 0.4.0. The apps need a running server to sync with; update the server before the apps.</p>
-      <div class="dl">
-        <a class="item" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-mac.dmg"><strong>macOS</strong><span>Paperloft-mac.dmg · 2.5 MB · macOS 14+, Apple silicon. Right-click and choose Open the first time.</span></a>
-        <a class="item" href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-android.apk"><strong>Android</strong><span>Paperloft-android.apk · 4.2 MB · Android 10+.</span></a>
-        <a class="item" href="https://github.com/OpenVibes/paperloft"><strong>Server and source</strong><span>Docker Compose server, both apps and the sync spec on GitHub.</span></a>
-      </div>
+      <h2>Download 0.8.0</h2>
+      <ul class="dl">
+        <li><a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-mac.dmg"><b>Mac</b><span>macOS 14 or later on Apple silicon. 5 MB. Not notarised, so right-click and choose Open the first time.</span><em>Paperloft-mac.dmg</em></a></li>
+        <li><a href="https://github.com/OpenVibes/paperloft/releases/latest/download/Paperloft-android.apk"><b>Android</b><span>Android 10 or later. 7 MB. Allow your browser to install apps when it asks.</span><em>Paperloft-android.apk</em></a></li>
+        <li><a href="https://github.com/OpenVibes/paperloft"><b>Server and web app</b><span>Docker Compose, with the source of everything. Already running one? Update it before the apps.</span><em>GitHub</em></a></li>
+      </ul>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <span>Paperloft, MIT license. Part of OpenVibes.</span>
-    <a href="product.html">Product</a>
-    <a href="readmes.html">README variants</a>
+    <img src="assets/mark.svg" alt="" width="60" height="40">
+    <span>Paperloft is free and open source, MIT license. Part of OpenVibes.</span>
+    <a href="product.html">Everything it does</a>
     <a href="https://github.com/OpenVibes/paperloft/blob/main/docs/MCP.md">MCP guide</a>
     <a href="https://github.com/OpenVibes/paperloft">GitHub</a>
   </div>
 </footer>
-
-<script>
-(function () {
-  const prompt = document.getElementById("t-prompt");
-  const tool = document.getElementById("t-tool");
-  const ok = document.getElementById("t-ok");
-  const news = document.querySelectorAll("[data-new]");
-  const statuses = [document.getElementById("mac-status"), document.getElementById("phone-status")];
-  const text = "add sourdough bread to my groceries";
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let timers = [];
-  const at = (ms, fn) => timers.push(setTimeout(fn, ms));
-
-  function finalState() {
-    prompt.textContent = text; tool.hidden = false; ok.hidden = false;
-    news.forEach(n => n.classList.add("show"));
-  }
-  function run() {
-    timers.forEach(clearTimeout); timers = [];
-    prompt.textContent = ""; tool.hidden = true; ok.hidden = true;
-    news.forEach(n => n.classList.remove("show"));
-    statuses.forEach(s => { s.textContent = "Synced"; s.classList.remove("busy"); });
-    if (reduce) { finalState(); return; }
-    const caret = document.createElement("span"); caret.className = "caret";
-    prompt.appendChild(caret);
-    [...text].forEach((ch, i) => at(500 + i * 45, () => caret.before(ch)));
-    const t0 = 500 + text.length * 45 + 400;
-    at(t0, () => { caret.remove(); tool.hidden = false; });
-    at(t0 + 700, () => statuses.forEach(s => { s.textContent = "Syncing"; s.classList.add("busy"); }));
-    at(t0 + 1500, () => {
-      ok.hidden = false;
-      news.forEach(n => n.classList.add("show"));
-      statuses.forEach(s => { s.textContent = "Synced just now"; s.classList.remove("busy"); });
-    });
-  }
-  document.getElementById("replay").addEventListener("click", run);
-  const io = new IntersectionObserver(e => { if (e[0].isIntersecting) { run(); io.disconnect(); } }, { threshold: 0.4 });
-  io.observe(document.getElementById("stage"));
-
-  const filmSheet = document.getElementById("film-sheet");
-  const filmStage = document.getElementById("film-stage");
-  const filmVideo = document.getElementById("film-video");
-  const filmPlay = document.getElementById("film-play");
-  const filmErr = document.getElementById("film-err");
-  if (filmSheet && !reduce) {
-    filmSheet.classList.add("film-reveal");
-    const fio = new IntersectionObserver(e => {
-      if (e[0].isIntersecting) { filmSheet.classList.add("seen"); fio.disconnect(); }
-    }, { threshold: 0.12 });
-    fio.observe(filmSheet);
-  }
-  if (filmStage && filmVideo && filmPlay) {
-    const fail = () => { filmStage.classList.remove("playing"); if (filmErr) filmErr.hidden = false; };
-    filmPlay.addEventListener("click", () => {
-      if (filmErr) filmErr.hidden = true;
-      const p = filmVideo.play();
-      if (p && p.catch) p.catch(fail);
-    });
-    filmVideo.addEventListener("play", () => filmStage.classList.add("playing"));
-    filmVideo.addEventListener("ended", () => filmStage.classList.remove("playing"));
-    filmVideo.addEventListener("error", fail);
-    filmVideo.querySelector("source")?.addEventListener("error", fail);
-  }
-})();
-</script>
+<script src="assets/site.js"></script>
 </body>
 </html>
