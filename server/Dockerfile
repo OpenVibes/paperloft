@@ -18,6 +18,7 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
 COPY tests ./tests
+COPY tools ./tools
 
 EXPOSE 8800
 
