@@ -54,6 +54,9 @@ made with an earlier version.
   Markdown (`[text]{.red}`, `==text==`).
 - **Workspaces.** Give work, home or a project its own set of pages; everything else stays in
   Personal. Pages nest inside pages, with icons, favorites and Cmd+K to jump anywhere.
+- **Collections.** Say which app an AI key is for, and the pages it writes gather in that app's own
+  collection instead of piling up in Personal. In the browser a workspace or collection opens as a page,
+  with its notes as cards or a list. Nothing you already have moves unless you move it.
 - **Undo and page history.** Cmd+Z on the Mac and the arrows on Android take back typing, ticks, table
   edits and covers; moves and deletions can be undone too. Page History shows a page after each synced
   change, by you or an agent, and restores any version.
@@ -168,7 +171,7 @@ The Mac app can run it for you. The tools:
 | Tools | What they do |
 |---|---|
 | `search_notes`, `read_page`, `list_pages`, `get_page_tree`, `list_recent`, `find_related` | Find and read pages (hybrid, keyword or semantic search). |
-| `create_page`, `update_page`, `edit_page`, `append_to_page`, `move_page`, `delete_page`, `restore_page` | Write and organise pages; `edit_page` applies exact find-and-replace edits all together or not at all. |
+| `create_page`, `update_page`, `edit_page`, `append_to_page`, `move_page`, `delete_page`, `restore_page` | Write and organise pages, in a collection if you name one; `edit_page` applies exact find-and-replace edits all together or not at all. |
 | `list_workspaces`, `create_workspace`, `update_workspace`, `delete_workspace` | Manage workspaces; pages of a deleted one move to Personal. |
 | `create_table`, `update_table` | Add a table, or change one: replace rows, set single cells, add rows, realign, set column widths, delete. |
 | `ask_notes` | A question answered only from your notes, with citations. |

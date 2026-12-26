@@ -94,7 +94,7 @@ A page with `workspace_id: null` (or a sub-page whose root ancestor has `workspa
 
 Compatibility: a pushed change **without** a `workspace_id` key (apps before 0.5.0) keeps the server's
 `workspace_id`. Apps upgrading to 0.5.0 reset their pull cursor once to receive all workspaces and
-`workspace_id` assignments.
+`workspace_id` assignments. For a **new** page without the key, see §2.3.
 
 **Covers.** `cover` is one of
 - `preset:<name>`: a built-in fill. Colours: `gray` #E4E3E0, `brown` #EADBD1, `orange` #F8DCC4,
@@ -119,7 +119,8 @@ Compatibility: a pushed change **without** a `cover` key (apps before 0.3.0) kee
 pages pulled by the older version lost their cover.
 
 The server additionally keeps (not on the wire): owner `user_id`, full revision history
-(`page_revisions`: id, rev, all fields, `device_id`, `source` = `app|mcp|ai|api`, `created_at`),
+(`page_revisions`: id, rev, all fields, `device_id`, `source` = `app|mcp|ai|api`, `created_at`, and since
+0.9.0 the API key a change came through with the app that key was for at the time),
 and the search index (§6).
 
 ### 2.2 Workspace
@@ -138,7 +139,11 @@ recent pages, and Trash never treat a workspace as a note page.
   "updated_at": "2026-12-26T02:05:00.000Z",
   "purged": false,
   "rev": 1,
-  "seq": 119
+  "seq": 119,
+  "kind": "own",
+  "app_name": null,
+  "color": null,
+  "cover": null
 }
 ```
 
@@ -153,8 +158,38 @@ recent pages, and Trash never treat a workspace as a note page.
 | `purged` | bool | true = deleted tombstone. Deleting a workspace clears `workspace_id = null` on all of its pages (moving them back to Personal) without trashing or deleting them. |
 | `rev` | int | server revision, starts at 1 |
 | `seq` | int | drawn from the same global sequence (`page_seq`) as pages |
+| `kind` | `own` \| `app` | since 0.9.0. `app` = a **collection** (§2.3). Set when the workspace is made, never changed later |
+| `app_name` | string \| null | since 0.9.0. The app a collection is for, max 100 characters; null when `kind` is `own`. Never changed later |
+| `color` | string \| null | since 0.9.0. One of `gray`, `brown`, `orange`, `yellow`, `green`, `blue`, `purple`, `pink`, `red`, or null |
+| `cover` | string \| null | since 0.9.0. The same values as a page's `cover` (§2.1) |
 
-### 2.3 User
+### 2.3 Collections (0.9.0)
+
+A **collection** is a workspace of kind `app`: the place for the pages of the app its `app_name` names.
+In every other way it is a workspace: the same table, the same sync, the same `workspace_id` on a page.
+A person can rename it, give it an icon, a color and a cover, move pages in and out, and delete it.
+
+- An account has at most one live collection per app. Names are compared without regard to case and
+  outer spaces. Renaming a collection changes `name`, not `app_name`, so the app keeps finding it.
+- **Where a new page goes**, in this order: (1) under its parent, if it has one; (2) in the workspace or
+  collection that was named; (3) in the collection of the app its API key is for (§4), which is made with
+  the first page; (4) in Personal. A key for no app works as it did before 0.9.0.
+- The server never moves a page that is already there. Pages an app wrote into Personal earlier move only
+  when a person asks for it (§6.4).
+- Deleting a collection works like deleting a workspace. The app's next page makes a new, empty one.
+
+**Rules for old clients** (apps before 0.9.0, which do not know the four new fields):
+- They ignore the new fields and show a collection as an ordinary workspace.
+- A pushed workspace **without** a `color` or `cover` key keeps the server's value; `null` or `""` clears it.
+  A new client that does not know its value yet (a record stored by an older version) must leave the key out.
+- `kind` and `app_name` count only in the push that makes the workspace. Later pushes may leave them out or
+  send anything: they are ignored.
+- If a client makes a second collection for an app that has one, the server keeps it as an `own` workspace
+  with its pages, and answers with that.
+- The upgrade changes no `rev` and no `seq`, so nobody has to pull again. A client that starts to store the
+  new fields sets its cursor back to 0 once, because it dropped them from what it pulled before.
+
+### 2.4 User
 
 ```json
 { "id": "uuid", "username": "alice", "created_at": "..." }
@@ -269,13 +304,16 @@ formatting, tone, how they think. The in-app AI adds it to its prompt, and MCP c
 - `PUT /api/v1/me/taste` `{ "taste": "…" }` → the same body. Empty text clears it.
 
 ### Personal API tokens (for AI agents / MCP)
-- `POST /api/v1/tokens` `{ "name": "Claude on Mac" }` → `201 { "id", "name", "token": "nsk_…", "created_at" }`
-  (the token is shown only once; stored hashed).
-- `GET /api/v1/tokens` → `{ "tokens": [ { "id", "name", "created_at", "last_used_at" } ] }`
+- `POST /api/v1/tokens` `{ "name": "Claude on Mac", "app_name": null }` → `201 { "id", "name", "app_name", "token": "nsk_…", "created_at" }`
+  (the token is shown only once; stored hashed). `app_name` is optional (since 0.9.0): the app this key is
+  for. New pages it writes go into that app's collection (§2.3).
+- `GET /api/v1/tokens` → `{ "tokens": [ { "id", "name", "app_name", "created_at", "last_used_at" } ] }`
+- `PATCH /api/v1/tokens/{id}` `{ "app_name": "Hookmill" }` → the token as in the list (since 0.9.0; a person,
+  not an `nsk_` token). `null` or `""` takes the app off. It counts for pages written from then on.
 - `DELETE /api/v1/tokens/{id}` → `204`
 
 Server CLI (run inside the server container): `create-user <username>` (prompts for a password),
-`create-token <username> <name>`, `reindex [--all]`.
+`create-token <username> <name> [--app <app>]`, `reindex [--all]`.
 
 ### 4.1 Accounts, people and browsers (0.8.0)
 Every account has its own notes; nobody, the owner included, can read another account's. The **first
@@ -334,10 +372,15 @@ Per account: `cursor` = highest `seq` received (start at 0), and a stable `devic
   ],
   "workspaces": [
     { "id": "…", "base_rev": 0, "name": "Engineering", "icon": "🛠️",
-      "sort_order": 1024.0, "created_at": "…", "updated_at": "…", "purged": false }
+      "sort_order": 1024.0, "created_at": "…", "updated_at": "…", "purged": false,
+      "kind": "own", "app_name": null, "color": null, "cover": null }
   ]
 }
 ```
+The last four fields of a workspace are optional (§2.3). A script that pushes with an `nsk_` token made for
+an app and leaves `workspace_id` out of a new top-level page gets it into that app's collection; an explicit
+`null` means Personal.
+
 `workspaces` is optional (defaults to `[]`). The server applies `workspaces` before `changes`, so a
 workspace and a page created offline inside it succeed in the same push. A change always carries the
 **full current state** of the entity (not a diff). Response:
@@ -445,11 +488,26 @@ If Ollama is down: AI endpoints return `503 ai_unavailable`; search falls back t
 - `GET /api/v1/workspaces` → `{ "workspaces": [ workspace plus "page_count" ] }`
 - `GET /api/v1/pages?parent_id=<id|root>&workspace_id=<id|personal>&include_trash=false` → `{ "pages": [ page without content, plus "child_count" ] }`
 - `GET /api/v1/pages/{id}` → `{ "page": {…} }`
-- `GET /api/v1/pages/{id}/revisions?limit=200` → `{ "revisions": [ { "rev", "title", "icon", "source", "created_at", "chars" } ] }`,
+- `GET /api/v1/pages/{id}/revisions?limit=200` → `{ "revisions": [ { "rev", "title", "icon", "source", "app_name", "created_at", "chars" } ] }`,
   newest first; revisions that changed neither title nor content are left out.
 - `GET /api/v1/pages/{id}/revisions/{rev}` → `{ "revision": { …, "content" } }`. An app restores a version by
   writing its content to the page as a normal edit.
-These are read-only; all writes go through sync push or MCP (both use the same server-side service,
+- `GET /api/v1/pages-made-by?workspace_id=<id|personal>` → `{ "made_by": { "<page id>": { "source", "app_name", "key_name" } } }`
+  (0.9.0): who wrote the first version of each top-level page. `app_name` and `key_name` are null when the
+  history does not know them, as for everything written before 0.9.0.
+
+**Tidying up Personal** (0.9.0; a person, not an `nsk_` token). Nothing here happens by itself.
+- `GET /api/v1/collections/suggestions` → `{ "groups": [ { "basis": "app"|"key"|"unknown", "app_name", "key_name", "note",
+  "pages": [ { "id", "title", "icon", "updated_at", "sub_pages" } ] } ] }`: top-level pages in Personal that an
+  agent made, grouped by what the history knows. `note` says it in a sentence. It never guesses an app.
+- `POST /api/v1/collections/suggestions/move` `{ "page_ids": […], "app_name": "…" }` or `{ "page_ids": […], "collection": "<id or name>" }`
+  → `{ "workspace", "created", "moved": [ { "id", "sort_order" } ] }`. All of them move or, with `409 conflict`,
+  none. Sub-pages follow, and `updated_at` stays.
+- `POST /api/v1/collections/suggestions/undo` with the `workspace` id as `workspace_id`, `created` and `moved` of that
+  answer → `{ "returned", "left" }`. Pages that were moved elsewhere since stay there (`left`). A
+  collection the move made goes too, if nothing is left in it.
+
+Apart from these two, the endpoints here are read-only; all writes go through sync push or MCP (both use the same server-side service,
 so every write creates a revision, bumps `seq` and syncs to every device).
 
 ### 6.5 Health
@@ -480,15 +538,15 @@ all devices. Tools (all IDs are page UUIDs; outputs are concise text/Markdown so
 
 | Tool | Input | Does |
 |---|---|---|
-| `list_workspaces` | | lists active workspaces with id, icon, name, page_count, sort_order, rev |
-| `create_workspace` | `name`, `icon?` | creates a workspace; returns id and rev |
-| `update_workspace` | `workspace_id`, `name?`, `icon?` (`""` clears), `after_workspace_id?` | renames, changes icon, or reorders a workspace |
+| `list_workspaces` | | lists active workspaces and collections with id, icon, name, kind, page_count, sort_order, rev |
+| `create_workspace` | `name`, `icon?`, `color?`, `cover?` | creates a workspace; returns id and rev |
+| `update_workspace` | `workspace_id`, `name?`, `icon?`, `color?`, `cover?` (`""` clears), `after_workspace_id?` | renames, changes the look of, or reorders a workspace or collection |
 | `delete_workspace` | `workspace_id` | deletes the workspace and moves all its pages safely to Personal (never deletes pages) |
 | `list_pages` | `parent_id?` (omit = top level), `workspace_id?` (UUID, name, or `"personal"`), `include_trash?` | children with id, icon, title, workspace_id, child count, updated_at |
-| `get_page_tree` | `root_id?`, `workspace_id?` (UUID, name, or `"personal"`), `max_depth?` (default 3) | indented outline of the hierarchy with ids (grouped by workspace + Personal when workspaces exist and no filter is given) |
+| `get_page_tree` | `root_id?`, `workspace_id?` (UUID, name, or `"personal"`), `max_depth?` (default 3) | indented outline of the hierarchy with ids (workspaces, Personal, then collections, when workspaces exist and no filter is given) |
 | `search_notes` | `query`, `mode?` (hybrid), `limit?` (10), `workspace_id?` | ranked results with page id, title, heading path, snippet |
 | `read_page` | `page_id`, `with_line_numbers?` (false) | title, icon, cover, parent, workspace, rev, updated_at, children list, full Markdown content |
-| `create_page` | `title`, `content?`, `parent_id?`, `workspace_id?`, `icon?`, `cover?` | creates; returns id and rev (sub-pages inherit parent's workspace) |
+| `create_page` | `title`, `content?`, `parent_id?`, `workspace_id?` or `collection?` (UUID or name; `collection` is made if there is none), `icon?`, `cover?` | creates; returns id and rev. Where it goes: §2.3 |
 | `update_page` | `page_id`, `title?`, `content?`, `icon?`, `cover?` (`""` removes), `is_favorite?`, `expected_rev?` | full replace of the given fields; if `expected_rev` is given and stale → error explaining the current rev |
 | `edit_page` | `page_id`, `edits: [{old_text, new_text}]`, `expected_rev?` | exact find-and-replace edits applied in order; each `old_text` must match exactly once (else nothing is applied and the error says which edit failed and why) |
 | `append_to_page` | `page_id`, `content`, `under_heading?` | appends at the end, or at the end of the named section |
@@ -499,14 +557,14 @@ all devices. Tools (all IDs are page UUIDs; outputs are concise text/Markdown so
 | `find_related` | `page_id`, `limit?` (5) | semantically related pages |
 | `ask_notes` | `question`, `page_id?`, `workspace_id?` | server-side RAG answer with sources (optional helper; the calling AI can also search and read itself) |
 | `upload_file` | `filename`, `content_base64`, `page_id?` | stores an image or PDF (§6.6); returns the Markdown to insert, and appends it to `page_id` if given |
-| `import_text` | `file_id?` or `content_base64?`, `page_id?`, `under_heading?` | extracts the text of an image or PDF; returns it, or appends it to the page (under a heading) |
+| `import_text` | `file_id?` or `content_base64?`, `page_id?`, `under_heading?`, `title?`, `collection?` | extracts the text of an image or PDF; returns it, appends it to the page (under a heading), or with `title` or `collection` keeps it as a new page (§2.3) |
 | `get_note_taste` | | the user's note-taking taste (§4) |
 | `update_note_taste` | `taste` | replaces it (only when the user asks) |
 
 MCP server instructions (sent on initialize) explain the Markdown subset (§3, colors and `nsfile://`
 links included), that `search_notes` then `read_page` is the normal way to find things, that
 `edit_page` is preferred for small edits, and that `get_note_taste` should be read once before writing
-so new content matches how the user takes notes.
+so new content matches how the user takes notes. Since 0.9.0 they also say what a collection is.
 
 ---
 
@@ -545,4 +603,8 @@ offline, syncs like the apps, and takes the same shared test fixtures for §3. S
 browser's copy. It must work on plain `http://`, where browsers have no clipboard API, no
 `crypto.randomUUID` and no service worker, so an offline browser needs the tab to be open already.
 "Add cover" picks one of the six geometric artworks at random.
-Addresses: `/app/#/p/<page id>`, `#/ask`, `#/trash`, `#/settings/<section>`, `#/invite/<code>`, `#/reset/<code>`.
+Since 0.9.0 a workspace or collection opens as a page of its own (cards or a list, sorting, search), and
+collections have their own section below Personal, shown only when there is one. Deleting either asks
+whether its pages go to Personal or the Trash; the Trash is the client's doing: it trashes the pages it
+knows of and purges the workspace, so a page an app wrote meanwhile ends up in Personal.
+Addresses: `/app/#/p/<page id>`, `#/w/<workspace id>`, `#/ask`, `#/trash`, `#/settings/<section>`, `#/invite/<code>`, `#/reset/<code>`.

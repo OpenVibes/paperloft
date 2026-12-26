@@ -25,6 +25,8 @@ Created token 'Claude Code' (id=3b9e...) for 'alice'.
 Token (shown once): nsk_AbCdEf...
 ```
 
+Add `--app "Hookmill"` to make a key for one app: see [Collections](#collections).
+
 ### Option B: Using the REST API (or app Settings → AI access)
 
 1. Log in (if you do not already have an access JWT):
@@ -50,12 +52,24 @@ Response (`201 Created`):
 {
   "id": "b1f2d9b8-...",
   "name": "Claude Code",
+  "app_name": null,
   "token": "nsk_...",
   "created_at": "2026-12-01T16:30:00.123Z"
 }
 ```
 
 Save the `nsk_…` token immediately; it is stored hashed and shown only once. To revoke a token later, call `DELETE /api/v1/tokens/{id}`.
+
+### Collections
+
+A collection is a workspace kept for the pages of one app. Give a key an app name, with
+`"app_name": "Hookmill"` when you create it, later with `PATCH /api/v1/tokens/{id}`, or in **Settings → AI access**,
+and new pages written with that key go into the *Hookmill* collection. It is made with the first page.
+You can rename it, and the app still finds it.
+
+A new page goes, in this order: under its `parent_id`; into the `collection` or `workspace_id` that was named;
+into the collection of the key's app; into Personal. A key without an app works as before. Pages that are
+already there never move by themselves.
 
 ---
 
@@ -113,15 +127,15 @@ All page IDs are lowercase UUID v4 strings.
 
 | Tool | Inputs | Description |
 |---|---|---|
-| `list_workspaces` | none | List active workspaces with id, icon, name, page count, sort order, and rev. |
-| `create_workspace` | `name`, `icon?` | Create a new workspace (optional emoji icon) and return its `id` and `rev`. |
-| `update_workspace` | `workspace_id`, `name?`, `icon?`, `after_workspace_id?` | Rename a workspace, change/clear its icon (`""` removes), or reorder it after another workspace. |
+| `list_workspaces` | none | List active workspaces and collections with id, icon, name, kind (`own`, or `app` for a collection), page count, sort order, and rev. |
+| `create_workspace` | `name`, `icon?`, `color?`, `cover?` | Create a new workspace and return its `id` and `rev`. An app's own collection needs no call: it makes itself. |
+| `update_workspace` | `workspace_id`, `name?`, `icon?`, `color?`, `cover?`, `after_workspace_id?` | Rename a workspace or collection, change its icon, color or cover (`""` removes), or reorder it after another one. |
 | `delete_workspace` | `workspace_id` | Delete a workspace and move all its pages safely back to Personal (`workspace_id = null`). Never deletes or trashes notes. |
 | `list_pages` | `parent_id?`, `workspace_id?`, `include_trash?` (`false`) | List direct children of `parent_id` (omit/`"root"` for top-level pages). Filter top-level pages by `workspace_id` (UUID, workspace name, or `"personal"`). |
-| `get_page_tree` | `root_id?`, `workspace_id?`, `max_depth?` (`3`) | Return an indented Markdown outline of active pages with IDs. When workspaces exist and no filter is given, groups pages under each workspace plus Personal. |
+| `get_page_tree` | `root_id?`, `workspace_id?`, `max_depth?` (`3`) | Return an indented Markdown outline of active pages with IDs. When workspaces exist and no filter is given, groups pages under each workspace, Personal, then each collection. |
 | `search_notes` | `query`, `mode?` (`"hybrid"`), `limit?` (`10`), `workspace_id?` | Search notes (`hybrid`, `keyword`, or `semantic`), optionally scoped to a workspace (UUID, name, or `"personal"`). |
 | `read_page` | `page_id`, `with_line_numbers?` (`false`) | Read page metadata (`rev`, `parent_id`, `workspace`, `updated_at`), child pages, and full Markdown content. |
-| `create_page` | `title`, `content?` (`""`), `parent_id?`, `workspace_id?`, `icon?`, `cover?` | Create a new page and return its `id` and `rev`. Sub-pages inherit their parent's workspace. |
+| `create_page` | `title`, `content?` (`""`), `parent_id?`, `workspace_id?`, `collection?`, `icon?`, `cover?` | Create a new page and return its `id` and `rev`. Sub-pages inherit their parent's workspace. `collection` takes a name or UUID and is made if no such name exists; give it or `workspace_id`, not both. Without either, see [Collections](#collections). |
 | `update_page` | `page_id`, `title?`, `content?`, `icon?`, `cover?`, `is_favorite?`, `expected_rev?` | Replace specified fields on a page. `cover` is the banner: `preset:<name>`, `nsfile://<id>` (from `upload_file`) or an https picture URL, optionally `#y=<0-100>`; `""` removes it. Pass `expected_rev` to fail fast if a device edited the page since your last read. |
 | `edit_page` | `page_id`, `edits: [{old_text, new_text}]`, `expected_rev?` | Atomically apply ordered exact find-and-replace edits. Each `old_text` must match **exactly once** (otherwise zero edits are applied and an error explains why). |
 | `append_to_page` | `page_id`, `content`, `under_heading?` | Append Markdown to the end of the page or the end of a specific heading section. |
@@ -134,7 +148,7 @@ All page IDs are lowercase UUID v4 strings.
 | `find_related` | `page_id`, `limit?` (`5`) | Find semantically similar pages using pgvector embeddings. |
 | `ask_notes` | `question`, `page_id?`, `workspace_id?` | Server-side RAG answer grounded in your notes (scoped to `page_id`'s subtree or `workspace_id`) with `[n]` citations. |
 | `upload_file` | `filename`, `content_base64`, `page_id?` | Upload an image or PDF (max 25 MB). Returns the `nsfile://` Markdown to insert; with `page_id`, also appends it to that page. |
-| `import_text` | `file_id?` \| `content_base64?`, `page_id?`, `under_heading?` | Extract the text of an image or PDF (PDF text layer, OCR for scans and images). Returns the text, or appends it to `page_id`. |
+| `import_text` | `file_id?` \| `content_base64?`, `page_id?`, `under_heading?`, `title?`, `collection?` | Extract the text of an image or PDF (PDF text layer, OCR for scans and images). Returns the text, appends it to `page_id`, or, with `title` or `collection`, keeps it as a new page. |
 | `get_note_taste` | none | Read the user's note-taking taste (structure, formatting, tone, thought process). Read it before writing notes. |
 | `update_note_taste` | `taste` | Replace the note-taking taste. Only when the user asks. |
 
@@ -190,6 +204,19 @@ All page IDs are lowercase UUID v4 strings.
         "new_text": "- [x] Finalize API docs"
       }
     ]
+  }
+}
+```
+
+### Write into a collection by name
+
+```json
+{
+  "name": "create_page",
+  "arguments": {
+    "title": "Launch thread",
+    "collection": "Hookmill",
+    "content": "Seven posts, one idea each.\n"
   }
 }
 ```

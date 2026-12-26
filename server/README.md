@@ -56,7 +56,7 @@ curl http://127.0.0.1:8800/api/v1/health
 Expected output:
 
 ```json
-{"status":"ok","version":"0.8.0","db":true,"ollama":true}
+{"status":"ok","version":"0.9.0","db":true,"ollama":true}
 ```
 
 View logs:
@@ -100,6 +100,9 @@ docker compose exec api python -m app.cli create-user <username> [--password-std
 # Create a personal API token (nsk_...) for scripts or MCP
 docker compose exec api python -m app.cli create-token <username> "Claude on Mac"
 
+# The same for one app: pages it writes go into that app's collection
+docker compose exec api python -m app.cli create-token <username> "Drafts" --app "Hookmill"
+
 # Enqueue unindexed pages into index_queue (or all non-purged pages with --all)
 docker compose exec api python -m app.cli reindex [--all]
 ```
@@ -119,6 +122,16 @@ Restore from a dump into a running `db` container:
 
 ```bash
 docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < notessync_backup.dump
+```
+
+## Checking the 0.9.0 migration on a copy
+
+Migration `0007_collections` only adds columns. To see that on your own notes, restore a backup into a
+second, throwaway database and run the check there. It compares every row before and after, prints only
+counts, and refuses to run without `--copy`:
+
+```bash
+docker compose exec api python tools/check_migration.py postgresql+asyncpg://<user>:<password>@127.0.0.1:5433/<copy> --copy
 ```
 
 ## Running Tests
