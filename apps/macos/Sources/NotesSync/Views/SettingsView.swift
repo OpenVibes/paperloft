@@ -101,6 +101,9 @@ struct AIAccessView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var newName = ""
+    @State private var newApp = ""
+    @State private var changing: APIToken?
+    @State private var tidying = false
     @State private var created: CreatedAPIToken?
     @State private var revoking: APIToken?
     @State private var connecting = false
@@ -128,6 +131,9 @@ struct AIAccessView: View {
                             Text(detail(t)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if !app.serverIsOld {
+                            Button(t.appName == nil ? "Set app…" : "Change app…") { changing = t }
+                        }
                         Button("Revoke", role: .destructive) { revoking = t }
                     }
                 }
@@ -138,6 +144,17 @@ struct AIAccessView: View {
                     Button("Create token", action: create)
                         .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || !app.isLoggedIn)
                     if loading { ProgressView().controlSize(.small) }
+                }
+                if !app.serverIsOld {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            TextField("This key is for (optional)", text: $newApp, prompt: Text("e.g. Hookmill"))
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit(create)
+                            KnownNames(names: knownApps) { newApp = $0 }
+                        }
+                        Text(Self.whatAnAppDoes).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout) }
                 if let c = created {
@@ -157,6 +174,16 @@ struct AIAccessView: View {
                     }
                 }
             }
+            if app.isLoggedIn, !app.serverIsOld {
+                Section("Tidy up") {
+                    HStack {
+                        Text("Pages agents wrote into Personal can move to their collections. You choose which.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Look through them…") { tidying = true }
+                    }
+                }
+            }
             Section("Claude Code") {
                 snippet("claude mcp add --transport http notessync \(server)/mcp --header \"Authorization: Bearer \(tokenText)\"")
             }
@@ -168,6 +195,13 @@ struct AIAccessView: View {
         }
         .formStyle(.grouped)
         .task { await load() }
+        .sheet(item: $changing) { t in
+            KeyAppSheet(token: t, known: knownApps) { changed in
+                if let changed, let i = tokens.firstIndex(where: { $0.id == changed.id }) { tokens[i] = changed }
+                changing = nil
+            }
+        }
+        .sheet(isPresented: $tidying) { TidyView { tidying = false } }
         .sheet(isPresented: $connecting) {
             if let c = created {
                 ConnectClaudeSheet(serverURL: server, token: c.token) { connecting = false }
@@ -177,6 +211,10 @@ struct AIAccessView: View {
             Button("Revoke", role: .destructive) { if let t = revoking { revoke(t) } }
         } message: { Text("Anything using this token stops working immediately.") }
     }
+
+    static let whatAnAppDoes = "New pages this key writes go into that app’s collection. Empty: they go into Personal."
+
+    private var knownApps: [String] { tokens.compactMap(\.appName) + app.tree.collections.compactMap(\.workspace.appName) }
 
     private var desktopJSON: String {
         """
@@ -207,7 +245,7 @@ struct AIAccessView: View {
     }
 
     private func detail(_ t: APIToken) -> String {
-        var s = "Created " + (t.createdAt?.date.formatted(date: .abbreviated, time: .omitted) ?? "recently")
+        var s = (t.appName.map { "For \($0) · created " } ?? "Created ") + (t.createdAt?.date.formatted(date: .abbreviated, time: .omitted) ?? "recently")
         s += t.lastUsedAt.map { " · last used " + $0.date.formatted(.relative(presentation: .named)) } ?? " · never used"
         return s
     }
@@ -217,7 +255,11 @@ struct AIAccessView: View {
         NSPasteboard.general.setString(s, forType: .string)
     }
 
+    /// Snapshot mode has no server: it shows these.
+    static var sample: [APIToken]?
+
     private func load() async {
+        if let sample = Self.sample { tokens = sample }
         guard let api = app.api, app.isLoggedIn else { return }
         loading = true
         do { tokens = try await api.listTokens(); error = nil } catch { self.error = describe(error) }
@@ -227,12 +269,14 @@ struct AIAccessView: View {
     private func create() {
         guard let api = app.api else { return }
         let name = newName.trimmingCharacters(in: .whitespaces)
+        let appName = newApp.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty else { return }
         loading = true
         Task {
             do {
-                created = try await api.createToken(name: name)
+                created = try await api.createToken(name: name, app: appName.isEmpty ? nil : appName)
                 newName = ""
+                newApp = ""
                 tokens = try await api.listTokens()
                 error = nil
             } catch { self.error = describe(error) }
@@ -254,5 +298,52 @@ struct AIAccessView: View {
     private func describe(_ e: Error) -> String {
         if let a = e as? APIError, a.isOffline { return "AI access needs a connection to your server." }
         return e.localizedDescription
+    }
+}
+
+/// Which app an existing key is for.
+private struct KeyAppSheet: View {
+    @Environment(AppModel.self) private var app
+    let token: APIToken
+    let known: [String]
+    let done: (APIToken?) -> Void
+    @State private var name = ""
+    @State private var error: String?
+    @State private var saving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What “\(token.name)” is for").font(.system(size: 15, weight: .semibold))
+            HStack {
+                TextField("This key is for", text: $name, prompt: Text("e.g. Hookmill"))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(save)
+                KnownNames(names: known) { name = $0 }
+            }
+            Text("\(AIAccessView.whatAnAppDoes) Pages it wrote before stay where they are.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout) }
+            HStack {
+                Spacer()
+                Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
+                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(saving)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { name = token.appName ?? "" }
+    }
+
+    private func save() {
+        guard let api = app.api else { return }
+        saving = true
+        Task {
+            do { done(try await api.setTokenApp(id: token.id, app: name.trimmingCharacters(in: .whitespaces))) } catch let e as APIError where e.isWrongMethod {
+                app.serverIsOld = true
+                done(nil)
+            } catch { self.error = error.localizedDescription }
+            saving = false
+        }
     }
 }

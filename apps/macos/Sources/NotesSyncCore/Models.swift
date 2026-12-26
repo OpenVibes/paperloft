@@ -173,6 +173,14 @@ public struct APIToken: Codable, Hashable, Sendable, Identifiable {
     public var appName: String?
     public var createdAt: Timestamp?
     public var lastUsedAt: Timestamp?
+
+    public init(id: String, name: String, appName: String? = nil, createdAt: Timestamp? = nil, lastUsedAt: Timestamp? = nil) {
+        self.id = id
+        self.name = name
+        self.appName = appName
+        self.createdAt = createdAt
+        self.lastUsedAt = lastUsedAt
+    }
 }
 
 public struct CreatedAPIToken: Codable, Sendable {

@@ -75,7 +75,7 @@ private struct NotesSyncCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Page") { model.newPage() }.keyboardShortcut("n", modifiers: .command)
+            Button("New Page") { model.newPage(workspace: model.openWorkspace?.id) }.keyboardShortcut("n", modifiers: .command)
             Button("New Sub-page") {
                 if let id = model.currentPageID { model.newPage(parent: id) }
             }
@@ -106,6 +106,7 @@ private struct NotesSyncCommands: Commands {
             Divider()
             Button("Back") { model.goBack() }.keyboardShortcut("[", modifiers: .command).disabled(!model.canGoBack)
             Button("Forward") { model.goForward() }.keyboardShortcut("]", modifiers: .command).disabled(!model.canGoForward)
+            Button("Open Workspace as a Page") { model.openWorkspaceOfPage() }.keyboardShortcut("o", modifiers: [.command, .option])
             Divider()
             Button("Ask AI…") { model.openAsk() }.keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Sync Now") { model.syncNow() }.keyboardShortcut("r", modifiers: .command)

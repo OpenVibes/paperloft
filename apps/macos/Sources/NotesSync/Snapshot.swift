@@ -9,7 +9,8 @@ import NotesSyncCore
 /// `NOTESSYNC_SNAPSHOT_SCENE` picks what to show: `page` (default), `ai`, `switcher`, `trash`,
 /// `table`, `table-select` (cells selected), `table-check` (a checkbox ticked, a checkbox column made), `login`, `slash`, `mobile` (narrow window), `cover`
 /// (a gradient cover), `cover-<preset>`, `cover-photo` (a picture cover), `cover-hover` (the pointer on it), `table-width` (a column dragged
-/// wider), `pdf` (a made-up PDF in the page).
+/// wider), `pdf` (a made-up PDF in the page). The scenes of collections are in `SnapshotCollections.swift`.
+/// `NOTESSYNC_SNAPSHOT_LOOK=light|dark` doesn't follow the system.
 enum Snapshot {
     static var path: String? { ProcessInfo.processInfo.environment["NOTESSYNC_SNAPSHOT"] }
     static var isActive: Bool { path != nil }
@@ -20,6 +21,7 @@ enum Snapshot {
         let store = try! LocalStore.inMemory()
         let model = AppModel(store: store, tokens: InMemoryTokenStore(AuthTokens(access: "demo", refresh: "demo")))
         seed(store)
+        if isCollectionScene { seedCollections(store) }
         model.installDemoSession(username: "alice")
         return model
     }
@@ -73,6 +75,9 @@ enum Snapshot {
     @MainActor
     static func schedule(_ model: AppModel) {
         Task { @MainActor in
+            if let look = ProcessInfo.processInfo.environment["NOTESSYNC_SNAPSHOT_LOOK"] {
+                NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
+            }
             try? await Task.sleep(for: .milliseconds(900))
             model.refreshTree()
             let target = model.tree.pages.values.first { $0.page.title == (scene.hasPrefix("table") ? "Reading plan" : "Getting started") }
@@ -89,7 +94,7 @@ enum Snapshot {
             }
             if scene == "cover-picker", let target {
                 model.setCover(target.id, "preset:harbour")
-                model.coverPickerFor = target.id
+                model.coverPickerFor = .page(target.id)
             } else if scene.hasPrefix("cover"), let target {
                 if scene == "cover-photo" || scene == "cover-hover" {
                     let id = "0f0f0f0f-1111-4222-8333-444455556666"
@@ -123,6 +128,7 @@ enum Snapshot {
             }
             if scene == "switcher" { model.showQuickSwitcher = true }
             if scene == "history" { model.historyPageID = target?.id }
+            if isCollectionScene, await showCollections(model) { return }
             if scene == "settings" || scene == "settings-ai" {
                 // Settings lives in its own scene; show the same view in a plain window to photograph it.
                 let host = NSHostingController(rootView: SettingsView().environment(model).tint(Theme.accent))
@@ -140,7 +146,7 @@ enum Snapshot {
             if scene == "login" { model.debugLogOut() }
             try? await Task.sleep(for: .milliseconds(1800))
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) ?? NSApp.windows.first else { NSApp.terminate(nil); return }
-            let size = scene == "mobile" ? NSSize(width: 900, height: 700) : (scene == "tall" ? NSSize(width: 1280, height: 1700) : NSSize(width: 1280, height: 820))
+            let size = scene == "mobile" ? NSSize(width: 900, height: 700) : (scene == "tall" || scene == "collections" ? NSSize(width: 1280, height: 1700) : NSSize(width: 1280, height: 820))
             window.setContentSize(size)
             window.center()
             try? await Task.sleep(for: .milliseconds(1200))
@@ -167,17 +173,18 @@ enum Snapshot {
                 try? await Task.sleep(for: .milliseconds(600))
             }
             if scene == "cover-picker" {
-                model.coverPickerFor = target?.id
+                model.coverPickerFor = target.map { .page($0.id) }
                 try? await Task.sleep(for: .milliseconds(900))
                 if let pop = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("Popover") }) { capture(pop) }
                 NSApp.terminate(nil)
                 return
             }
-            if scene == "history", let sheet = window.sheets.first { capture(sheet); NSApp.terminate(nil); return }
+            if scene == "history" || scene == "collection-delete", let sheet = window.sheets.first { capture(sheet); exit(0) }
             capture(window)
             if let sheet = window.sheets.first, let view = sheet.contentView, let path, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path.replacingOccurrences(of: ".png", with: "-sheet.png")))
+                exit(0)  // an open sheet keeps the app from quitting
             }
             NSApp.terminate(nil)
         }
@@ -191,18 +198,18 @@ enum Snapshot {
     }
 
     @MainActor
-    private static func findTabView(_ v: NSView) -> NSTabView? {
+    static func findTabView(_ v: NSView) -> NSTabView? {
         if let t = v as? NSTabView { return t }
         for sub in v.subviews { if let t = findTabView(sub) { return t } }
         return nil
     }
 
     @MainActor
-    private static func capture(_ window: NSWindow) {
+    static func capture(_ window: NSWindow) {
         // The window as the window server shows it (PDFKit draws outside of the normal view drawing). An app may
         // always take pictures of its own windows; Swift no longer offers the call, so it is looked up.
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
-        if scene.hasPrefix("pdf") || scene == "history" || scene == "cover-picker", let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+        if scene.hasPrefix("pdf") || scene == "history" || scene == "collection-delete" || scene == "cover-picker", let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
            let img = unsafeBitCast(f, to: Capture.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue(),
            let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: path!))

@@ -69,7 +69,7 @@ extension AppModel {
     // MARK: Workspaces
 
     /// The id a workspace has now (undoing a delete gives it a new one), nil when it is gone.
-    private func currentWorkspaceID(_ id: String?) -> String? {
+    func currentWorkspaceID(_ id: String?) -> String? {
         var cur = id
         while let c = cur, let next = workspaceAlias[c] { cur = next }
         guard let cur, store.workspace(id: cur)?.workspace.purged == false else { return nil }
@@ -91,32 +91,11 @@ extension AppModel {
             if from.name != to.name { w.name = to.name }
             if from.icon != to.icon { w.icon = to.icon }
             if from.sortOrder != to.sortOrder { w.sortOrder = to.sortOrder }
+            if from.color != to.color { w.color = to.color }
+            if from.cover != to.cover { w.cover = to.cover }
         }
         refreshTree()
         coordinator?.noteLocalEdit()
         return true
-    }
-
-    /// Deletes a workspace and returns the pages that were in it, or nil when there is no such workspace.
-    func removeWorkspace(_ id: String) -> [String]? {
-        guard let id = currentWorkspaceID(id) else { return nil }
-        let pages = store.allPagesMeta().filter { $0.page.workspaceId == id && !$0.page.purged }.map(\.id)
-        store.deleteWorkspace(id: id)
-        collapsedWorkspaces.remove(id)
-        refreshTree()
-        coordinator?.noteLocalEdit()
-        return pages
-    }
-
-    func bringBackWorkspace(_ ws: Workspace, pages: [String]) {
-        var old = ws.id
-        while let next = workspaceAlias[old] { old = next }
-        let new = store.createWorkspace(name: ws.name, icon: ws.icon, sortOrder: ws.sortOrder)
-        workspaceAlias[old] = new.id
-        for id in pages where store.page(id: id)?.page.workspaceId == nil {
-            store.update(id: id) { $0.workspaceId = new.id }
-        }
-        refreshTree()
-        coordinator?.noteLocalEdit()
     }
 }

@@ -16,7 +16,7 @@ struct RootView: View {
                         .inspectorColumnWidth(min: 290, ideal: 350, max: 500)
                 }
         }
-        .navigationTitle(app.currentPage?.page.displayTitle ?? (app.destination == .trash ? "Trash" : "Paperloft"))
+        .navigationTitle(app.currentPage?.page.displayTitle ?? app.openWorkspace?.workspace.displayName ?? (app.destination == .trash ? "Trash" : "Paperloft"))
         .toolbar { toolbar }
         .background(WindowConfigurator())
         .overlay {
@@ -74,6 +74,12 @@ struct RootView: View {
             } else {
                 EmptyDetail()
             }
+        case .workspace(let id):
+            if let ws = app.tree.workspace(id) {
+                WorkspacePage(ws: ws).id(id)
+            } else {
+                EmptyDetail()
+            }
         case .trash:
             TrashView()
         case nil:
@@ -105,6 +111,10 @@ struct RootView: View {
                     .help("Import a PDF into this page (⌥⌘P)")
                     .disabled(app.editor.readOnly)
                 AIActionsMenu()
+            }
+            if let ws = app.openWorkspace {
+                Menu { WorkspaceMenu(ws: ws) } label: { Label("Options for \(ws.workspace.displayName)", systemImage: "ellipsis") }
+                    .menuIndicator(.hidden)
             }
             Button { app.showInspector.toggle() } label: { Image(systemName: "sidebar.right") }
                 .help("Ask AI panel (⌥⌘I)")
@@ -138,24 +148,19 @@ private struct Breadcrumb: View {
         HStack(spacing: 4) {
             if app.destination == .trash {
                 Label("Trash", systemImage: "trash").font(.system(size: 13, weight: .medium))
+            } else if let ws = app.openWorkspace?.workspace {
+                Text(ws.isCollection ? "Collections" : "Workspaces").foregroundStyle(.secondary)
+                Text("/").foregroundStyle(.quaternary)
+                Text(ws.label).font(.system(size: 13, weight: .medium)).lineLimit(1)
             } else if let page = app.currentPage {
                 let effWS = app.tree.effectiveWorkspaceId(of: page.id).flatMap { app.tree.workspace($0) }
-                if !app.tree.workspaces.isEmpty {
+                if app.tree.hasWorkspaces {
                     Menu {
-                        Button {
-                            app.movePage(page.id, toParent: nil, workspace: nil)
-                        } label: {
-                            Label("Personal", systemImage: effWS == nil ? "checkmark" : "person")
+                        if let effWS {
+                            Button("Open \(effWS.workspace.displayName)", systemImage: "arrow.up.forward.square") { app.openWorkspace(effWS.id) }
+                            Divider()
                         }
-                        if !app.tree.workspaces.isEmpty { Divider() }
-                        ForEach(app.tree.workspaces) { ws in
-                            Button {
-                                app.movePage(page.id, toParent: nil, workspace: ws.id)
-                            } label: {
-                                let label = "\(ws.workspace.icon.map { "\($0) " } ?? "")\(ws.workspace.displayName)"
-                                Label(label, systemImage: effWS?.id == ws.id ? "checkmark" : "folder")
-                            }
-                        }
+                        Section("Move this page to") { MoveToItems(page: page) }
                     } label: {
                         HStack(spacing: 4) {
                             if let effWS {
@@ -179,7 +184,7 @@ private struct Breadcrumb: View {
                     .menuIndicator(.hidden)
                     .tint(.secondary)
                     .fixedSize()
-                    .help("Move page to another workspace")
+                    .help("Where this page is")
                     Text("/").foregroundStyle(.quaternary)
                 }
                 ForEach(app.tree.ancestors(of: page.id)) { a in

@@ -4,16 +4,29 @@ import NotesSyncCore
 
 // MARK: - Model actions
 
+/// What a cover belongs to.
+enum CoverOwner: Hashable {
+    case page(String), workspace(String)
+}
+
 extension AppModel {
     func setCover(_ id: String, _ cover: String?) {
         undoable("Change Cover", page: id) { store.setCover(id: id, cover) }
     }
 
+    func setCover(_ owner: CoverOwner, _ cover: String?) {
+        switch owner {
+        case .page(let id): setCover(id, cover)
+        case .workspace(let id): undoable("Change Cover", workspace: id) { store.updateWorkspace(id: id) { $0.cover = cover } }
+        }
+    }
+
     /// "Add cover": one of the geometric pictures, at random.
-    func addCover(_ id: String) { setCover(id, Cover(source: .preset(CoverPreset.random().name)).raw) }
+    func addCover(_ owner: CoverOwner) { setCover(owner, Cover(source: .preset(CoverPreset.random().name)).raw) }
+    func addCover(_ id: String) { addCover(.page(id)) }
 
     /// "Upload" in the cover picker: pick one picture, upload it, make it the cover.
-    func chooseCoverPicture(for pageID: String) {
+    func chooseCoverPicture(for owner: CoverOwner) {
         guard let api, isLoggedIn else { showToast("Sign in to a server to upload a cover."); return }
         let panel = NSOpenPanel()
         panel.title = "Choose a cover picture"
@@ -29,7 +42,7 @@ extension AppModel {
                 let f = try PreparedFile.load(url)
                 let up = try await api.uploadFile(f.data, filename: f.filename, mimeType: f.mimeType)
                 await FileCache.shared.store(f.data, id: up.id)
-                setCover(pageID, Cover(source: .file(up.id)).raw)
+                setCover(owner, Cover(source: .file(up.id)).raw)
             } catch {
                 showToast(Self.describe(error, verb: "upload \(url.lastPathComponent)"))
             }
@@ -122,12 +135,13 @@ final class CoverImages {
     }
 }
 
-/// The banner at the top of a page: a preset fill or a picture cropped to the banner, with
+/// The banner at the top of a page or a workspace: a preset fill or a picture cropped to the banner, with
 /// Change / Reposition while the pointer is over the page's header, and the same in its right-click menu.
 struct CoverBanner: View {
     @Environment(AppModel.self) private var app
-    let page: LocalPage
+    let owner: CoverOwner
     let cover: Cover
+    var readOnly = false
     let hover: HeaderHover
     static let height: CGFloat = 248
 
@@ -162,19 +176,19 @@ struct CoverBanner: View {
         .frame(height: Self.height)
         .background { PointerArea(recheck: showPicker) { hover.set(.cover, $0) } }
         .contextMenu {
-            if !app.editor.readOnly {
+            if !readOnly {
                 Button("Change cover…") { showPicker = true }
                 if canReposition { Button("Reposition") { startRepositioning() } }
                 Divider()
-                Button("Remove cover") { app.setCover(page.id, nil) }
+                Button("Remove cover") { app.setCover(owner, nil) }
             }
         }
         .onAppear { openRequestedPicker() }
         .onChange(of: app.coverPickerFor) { openRequestedPicker() }
-        .onChange(of: page.id) { showPicker = false; repositioning = false }
+        .onChange(of: owner) { showPicker = false; repositioning = false }
         .task(id: cover.source) { await loadPicture() }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Page cover")
+        .accessibilityLabel("Cover")
     }
 
     @ViewBuilder
@@ -244,9 +258,9 @@ struct CoverBanner: View {
         repositioning = true
     }
 
-    /// "Change cover…" in the sidebar's menu asks for the picker of this page.
+    /// "Change cover…" in the sidebar's menu asks for this picker.
     private func openRequestedPicker() {
-        guard app.coverPickerFor == page.id else { return }
+        guard app.coverPickerFor == owner else { return }
         app.coverPickerFor = nil
         // The page may have only just opened; a popover needs the banner to be in the window.
         DispatchQueue.main.async { showPicker = true }
@@ -254,7 +268,7 @@ struct CoverBanner: View {
 
     @ViewBuilder
     private var controls: some View {
-        if !app.editor.readOnly {
+        if !readOnly {
             let shown = hover.visible || repositioning || showPicker
             HStack(spacing: 6) {
                 Spacer()
@@ -262,14 +276,14 @@ struct CoverBanner: View {
                     CoverButton(title: "Save position") {
                         var c = cover
                         c.y = draftY
-                        app.setCover(page.id, c.raw)
+                        app.setCover(owner, c.raw)
                         repositioning = false
                     }
                     CoverButton(title: "Cancel") { repositioning = false }
                 } else {
                     CoverButton(title: "Change cover") { showPicker = true }
                         .popover(isPresented: $showPicker, arrowEdge: .bottom) {
-                            CoverPicker(page: page) { showPicker = false }
+                            CoverPicker(owner: owner, cover: cover) { showPicker = false }
                         }
                     if canReposition {
                         CoverButton(title: "Reposition") { startRepositioning() }
@@ -323,7 +337,8 @@ private struct CoverButton: View {
 /// "Change cover": the built-in artwork, colours and gradients, a picture from disk, or a link.
 struct CoverPicker: View {
     @Environment(AppModel.self) private var app
-    let page: LocalPage
+    let owner: CoverOwner
+    let cover: Cover?
     let done: () -> Void
 
     enum Tab: String, CaseIterable { case gallery = "Gallery", upload = "Upload", link = "Link" }
@@ -341,8 +356,8 @@ struct CoverPicker: View {
                 .labelsHidden()
                 .frame(width: 240)
                 Spacer()
-                if page.page.cover != nil {
-                    Button("Remove") { app.setCover(page.id, nil); done() }.controlSize(.small)
+                if cover != nil {
+                    Button("Remove") { app.setCover(owner, nil); done() }.controlSize(.small)
                 }
             }
             switch tab {
@@ -355,7 +370,7 @@ struct CoverPicker: View {
         .frame(width: 440)
     }
 
-    private var current: String? { Cover(page.page.cover)?.preset?.name }
+    private var current: String? { cover?.preset?.name }
 
     private var gallery: some View {
         ScrollView {
@@ -379,7 +394,7 @@ struct CoverPicker: View {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: 8), count: columns), alignment: .leading, spacing: 8) {
                 ForEach(presets) { p in
                     Button {
-                        app.setCover(page.id, Cover(source: .preset(p.name)).raw)
+                        app.setCover(owner, Cover(source: .preset(p.name)).raw)
                         done()
                     } label: {
                         RoundedRectangle(cornerRadius: 6)
@@ -408,7 +423,7 @@ struct CoverPicker: View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 done()
-                app.chooseCoverPicture(for: page.id)
+                app.chooseCoverPicture(for: owner)
             } label: {
                 Label("Choose a picture…", systemImage: "photo.on.rectangle")
                     .frame(maxWidth: .infinity)
@@ -442,7 +457,7 @@ struct CoverPicker: View {
             linkError = "That is not an http(s) link."
             return
         }
-        app.setCover(page.id, c.raw)
+        app.setCover(owner, c.raw)
         done()
     }
 }

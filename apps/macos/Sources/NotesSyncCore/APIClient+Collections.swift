@@ -79,6 +79,12 @@ extension APIError {
         if case let .server(status, _, _) = self { return status == 404 || status == 405 }
         return false
     }
+
+    /// The address is there, but not for this kind of request.
+    public var isWrongMethod: Bool {
+        if case .server(405, _, _) = self { return true }
+        return false
+    }
 }
 
 /// Everything here came with server 0.9.0.

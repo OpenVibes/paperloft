@@ -5,6 +5,8 @@ import NotesSyncCore
 
 enum Destination: Hashable {
     case page(String)
+    /// A workspace or a collection as a page.
+    case workspace(String)
     case trash
 }
 
@@ -59,11 +61,20 @@ final class AppModel {
     var renamingWorkspaceID: String?
     var iconPickerFor: String?
     var workspaceIconPickerFor: String?
-    /// The page whose cover picker should open (from the sidebar's menu).
-    var coverPickerFor: String?
+    /// Whose cover picker should open (from the sidebar's menu).
+    var coverPickerFor: CoverOwner?
     var draggingPageID: String?
     var draggingWorkspaceID: String?
     var workspaceToDelete: LocalWorkspace?
+    /// "Rename" and "Change icon…" in the menu of the workspace on screen: its page does them.
+    enum WorkspacePageRequest { case rename, icon }
+    var workspacePageRequest: WorkspacePageRequest?
+    /// Who made the pages of the workspaces looked at so far. Not kept: offline it is simply missing.
+    var madeBy: [String: MadeBy] = [:]
+    /// The server is from before 0.9.0, so what came with it is hidden.
+    var serverIsOld = false
+    /// Where each workspace page was scrolled to.
+    @ObservationIgnored var spaceScroll: [String: String] = [:]
     var pagePicker: PagePicker?
     var transformJob: AIJob?
     /// The page whose older versions are showing.
@@ -122,7 +133,10 @@ final class AppModel {
     private func observeActivation() {
         let nc = NotificationCenter.default
         activationObservers.append(nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.coordinator?.setActive(true) }
+            Task { @MainActor in
+                self?.coordinator?.setActive(true)
+                if self?.serverIsOld == true { self?.askServerVersion() }
+            }
         })
         activationObservers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.coordinator?.setActive(false) }
@@ -159,6 +173,7 @@ final class AppModel {
         c.onStatus = { [weak self] status in self?.syncStatus = status }
         coordinator = c
         c.start()
+        askServerVersion()
     }
 
     func sessionLost() {
@@ -207,6 +222,7 @@ final class AppModel {
         editor.load(pageID: nil)
         editor.undoStack.removeAll()
         ai.reset()
+        madeBy = [:]
         knownUsername = ""
         syncStatus = SyncStatus()
         refreshTree()
@@ -231,7 +247,7 @@ final class AppModel {
         serverURLString = url.absoluteString
         if let api { await api.setBaseURL(url) }
         do {
-            _ = try await (api ?? APIClient(baseURL: url, tokens: tokens)).health()
+            note(try await (api ?? APIClient(baseURL: url, tokens: tokens)).health())
             syncNow()
             return nil
         } catch let e as APIError {
@@ -274,6 +290,7 @@ final class AppModel {
                 editor.readOnly = !tree.isLive(id)
             }
         }
+        if case .workspace(let id) = destination, tree.workspace(id) == nil { destination = nil }
         if syncStatus.pending != store.pendingCount() || syncStatus.conflicts != store.conflictCount() {
             coordinator?.publish()
         }
@@ -286,6 +303,11 @@ final class AppModel {
         return nil
     }
 
+    var openWorkspace: LocalWorkspace? {
+        if case .workspace(let id) = destination { return tree.workspace(id) }
+        return nil
+    }
+
     var currentPage: LocalPage? { currentPageID.flatMap { tree.page($0) } }
     var canGoBack: Bool { historyIndex > 0 }
     var canGoForward: Bool { historyIndex >= 0 && historyIndex < history.count - 1 }
@@ -294,6 +316,7 @@ final class AppModel {
         guard let dest else { return }
         switch dest {
         case .page(let id): open(id)
+        case .workspace(let id): openWorkspace(id)
         case .trash: show(.trash, record: true)
         }
     }
@@ -304,7 +327,7 @@ final class AppModel {
         show(.page(id), record: record)
     }
 
-    private func show(_ dest: Destination, record: Bool) {
+    func show(_ dest: Destination, record: Bool) {
         if destination == dest, record { return }
         destination = dest
         if record {
@@ -323,7 +346,7 @@ final class AppModel {
             }
             store.setValue(id, for: "last_page")
             ai.pageChanged(to: id)
-        case .trash:
+        case .workspace, .trash:
             editor.load(pageID: nil)
         }
     }
@@ -342,8 +365,15 @@ final class AppModel {
 
     private func applyHistory() {
         var i = historyIndex
-        // Skip pages that no longer exist.
-        while i >= 0, i < history.count, case .page(let id) = history[i], tree.page(id) == nil { history.remove(at: i); if i >= history.count { i -= 1 } }
+        // Skip what no longer exists.
+        func isGone(_ d: Destination) -> Bool {
+            switch d {
+            case .page(let id): tree.page(id) == nil
+            case .workspace(let id): tree.workspace(id) == nil
+            case .trash: false
+            }
+        }
+        while i >= 0, i < history.count, isGone(history[i]) { history.remove(at: i); if i >= history.count { i -= 1 } }
         historyIndex = max(0, min(i, history.count - 1))
         guard history.indices.contains(historyIndex) else { return }
         show(history[historyIndex], record: false)
@@ -353,55 +383,6 @@ final class AppModel {
         guard destination == nil else { return }
         if let id = store.value(for: "last_page"), tree.isLive(id) { open(id) }
         else if let first = tree.roots().first { open(first.id) }
-    }
-
-    // MARK: Workspace actions
-
-    @discardableResult
-    func newWorkspace(name: String, icon: String? = nil) -> String {
-        let lw = store.createWorkspace(name: name, icon: icon)
-        collapsedWorkspaces.remove(lw.id)
-        refreshTree()
-        coordinator?.noteLocalEdit()
-        recordUndo("New Workspace",
-                   undo: { app in app.removeWorkspace(lw.id) != nil },
-                   redo: { app in app.bringBackWorkspace(lw.workspace, pages: []); return true })
-        return lw.id
-    }
-
-    func renameWorkspace(_ id: String, to name: String) {
-        undoable("Rename Workspace", workspace: id) { store.renameWorkspace(id: id, to: name) }
-    }
-
-    func setWorkspaceIcon(_ id: String, _ icon: String?) {
-        undoable("Change Icon", workspace: id) { store.setWorkspaceIcon(id: id, icon) }
-    }
-
-    func moveWorkspace(_ id: String, before beforeID: String?) {
-        undoable("Move Workspace", workspace: id) { store.moveWorkspace(id: id, before: beforeID) }
-    }
-
-    func moveWorkspaceByOffset(_ id: String, delta: Int) {
-        let list = tree.workspaces
-        guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
-        let target = idx + delta
-        guard list.indices.contains(target) else { return }
-        let beforeID: String?
-        if delta < 0 {
-            beforeID = list[target].id
-        } else {
-            beforeID = list.indices.contains(target + 1) ? list[target + 1].id : nil
-        }
-        moveWorkspace(id, before: beforeID)
-    }
-
-    func deleteWorkspace(_ id: String) {
-        guard let ws = store.workspace(id: id)?.workspace else { return }
-        guard let pages = removeWorkspace(id) else { return }
-        recordUndo("Delete Workspace",
-                   undo: { app in app.bringBackWorkspace(ws, pages: pages); return true },
-                   redo: { app in app.removeWorkspace(id) != nil })
-        showToast("Deleted \(ws.displayName) · pages moved to Personal")
     }
 
     // MARK: Page actions
@@ -511,8 +492,7 @@ final class AppModel {
             }
             if parent == nil {
                 if let workspace, let ws = tree.workspace(workspace) {
-                    let prefix = ws.workspace.icon.map { "\($0) " } ?? ""
-                    showToast("Moved to \(prefix)\(ws.workspace.displayName)")
+                    showToast("Moved to \(ws.workspace.label)")
                 } else {
                     showToast("Moved to Personal")
                 }
@@ -520,9 +500,9 @@ final class AppModel {
         }
     }
 
-    func showToast(_ text: String) {
+    func showToast(_ text: String, for seconds: Double = 2.2) {
         toast = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             if self?.toast == text { self?.toast = nil }
         }
     }
@@ -561,8 +541,7 @@ final class AppModel {
     func pathString(_ id: String) -> String {
         var parts: [String] = []
         if let wsID = tree.effectiveWorkspaceId(of: id), let ws = tree.workspace(wsID) {
-            let label = [ws.workspace.icon, ws.workspace.displayName].compactMap { $0 }.joined(separator: " ")
-            parts.append(label)
+            parts.append(ws.workspace.label)
         }
         parts.append(contentsOf: tree.ancestors(of: id).map { $0.page.displayTitle })
         return parts.joined(separator: " › ")

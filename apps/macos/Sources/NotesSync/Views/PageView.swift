@@ -20,7 +20,7 @@ struct PageView: View {
                             .padding(.bottom, cover == nil ? 0 : 14)
                     }
                     if let cover {
-                        CoverBanner(page: page, cover: cover, hover: hover)
+                        CoverBanner(owner: .page(page.id), cover: cover, readOnly: app.editor.readOnly, hover: hover)
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         PageHeader(page: page, hasCover: cover != nil, hover: hover)
@@ -152,7 +152,7 @@ private struct PageHeader: View {
     }
 }
 
-private struct HeaderAction: View {
+struct HeaderAction: View {
     let title: String
     let systemImage: String
     let action: () -> Void

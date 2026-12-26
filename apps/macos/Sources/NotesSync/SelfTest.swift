@@ -195,6 +195,7 @@ enum SelfTest {
 
             await runUndo(model, check: { check($0, $1, $2()) }, settle: settle)
             await runCover(model, check: { check($0, $1, $2()) }, settle: settle)
+            await runCollections(model, check: { check($0, $1, $2()) }, settle: settle)
             // Workspaces: create, move Open -> A -> B -> Open, delete safely
             let wsA = model.newWorkspace(name: "Work", icon: "💼")
             let wsB = model.newWorkspace(name: "Home", icon: "🏠")
@@ -629,7 +630,7 @@ enum SelfTest {
         check("scrolled away under a still pointer", !banner.isInside && scroll.contentView.bounds.minY > 400, "at \(scroll.contentView.bounds) of \(scroll.documentView?.frame.height ?? 0), banner \(banner.visibleRect) in window \(banner.window != nil), areas \(areas().map { ($0 === banner, $0.isInside) })")
         await scrollTo(0)
         check("scrolled back under a still pointer", banner.isInside, "")
-        model.coverPickerFor = page
+        model.coverPickerFor = .page(page)
         await settle(700)
         let popover = NSApp.windows.first { $0 !== window && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
         check("Change cover in the sidebar's menu opens the picker", model.coverPickerFor == nil && popover != nil, "\(NSApp.windows.map { String(describing: type(of: $0)) })")
@@ -758,6 +759,8 @@ enum SelfTest {
             await wait(3) { model.editor.blocks.first?.text == "Edited elsewhere." }
             c("open editor reloaded the remote edit", model.editor.blocks.first?.text == "Edited elsewhere.", "\(model.editor.blocks.map(\.text))")
         }
+
+        await runLiveCollections(model, server: raw, username: user, password: password, check: { c($0, $1, $2()) })
 
         // AI through the app model.
         model.ai.scope = .page
