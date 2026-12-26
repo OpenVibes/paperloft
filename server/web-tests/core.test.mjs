@@ -160,3 +160,15 @@ test('tree: order, workspaces, trash and lost parents', () => {
   assert.equal(t.count('w'), 2);
   assert.equal(orderBetween({ sort_order: 1 }, { sort_order: 2 }), 1.5);
 });
+
+test('tree: collections are apart from workspaces and found by their app', () => {
+  const w = (id, o = {}) => ({ id, name: id, sort_order: 1, created_at: '', purged: false, ...o });
+  const page = (id, ws) => ({ id, parent_id: null, workspace_id: ws, title: id, sort_order: 0, created_at: id, updated_at: id, deleted_at: null, purged: false, is_favorite: false });
+  const t = new Tree([page('a', 'app'), page('b', 'own'), page('c', null), page('d', 'gone')], [w('app', { kind: 'app', app_name: 'Hookmill', name: 'Posts' }), w('own', { kind: 'own' }), w('old'), w('gone', { kind: 'app', app_name: 'X', purged: true })]);
+  assert.deepEqual(t.workspaces.map((x) => x.id), ['old', 'own']); // `old` was kept from before there were kinds
+  assert.deepEqual(t.collections.map((x) => x.id), ['app']);
+  assert.equal(t.collectionOf(' HOOKMILL ').id, 'app');
+  assert.equal(t.collectionOf('X'), undefined);
+  assert.deepEqual([t.spaceOf('a'), t.spaceOf('b'), t.spaceOf('d')], ['app', 'own', null]);
+  assert.deepEqual(t.roots(null).map((x) => x.id), ['c', 'd']);
+});

@@ -48,7 +48,7 @@ function group(app, g, redraw, close) {
   const title = { app: g.app_name, key: `Key “${g.key_name}”`, unknown: 'Not known which app' }[g.basis];
   const form = h('form.tidy-group', { onsubmit: (e) => { e.preventDefault(); busy(button, async () => { await move(app, ticked(), target(), known); await redraw(); if (!form.isConnected && !document.querySelector('.tidy-group')) close(); }).then(show); } },
     h('h3', title), h('p.quiet', g.note),
-    h('ul.ticks', h('li.every', h('label', all, h('span', `All ${pages(g.pages.length)}`))),
+    h('ul.ticks', boxes.length < 2 ? null : h('li.every', h('label', all, h('span', `All ${pages(g.pages.length)}`))),
       g.pages.map((p, i) => h('li', h('label', boxes[i], pageIcon(p), h('span.name', titleOf(p)), h('small', [p.sub_pages ? `with ${p.sub_pages} sub-page${p.sub_pages === 1 ? '' : 's'}` : '', ago(p.updated_at)].filter(Boolean).join(' · ')))))),
     h('div.row.end', name, options, button));
   show();

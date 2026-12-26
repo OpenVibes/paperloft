@@ -3,8 +3,8 @@
 const base = process.argv[2];
 const cookies = {};
 export const demo = { username: 'demo', password: 'demo-password-1' };
-const call = async (method, path, body) => {
-  const r = await fetch(`${base}/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json', 'X-Paperloft': '1', Cookie: cookies.c ?? '' }, body: body && JSON.stringify(body) });
+const call = async (method, path, body, key) => {
+  const r = await fetch(`${base}/api/v1${path}`, { method, headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : { 'X-Paperloft': '1', Cookie: cookies.c ?? '' }) }, body: body && JSON.stringify(body) });
   const set = r.headers.get('set-cookie');
   if (set) cookies.c = set.split(';')[0];
   if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
@@ -32,4 +32,19 @@ await call('POST', '/sync/push', {
     page(9, 'Old draft', { icon: '🗑️', deleted_at: at(50), content: 'Not needed.\n' }),
   ],
 });
+// What two agents wrote: one with a key for an app, whose pages make its collection, one without.
+const written = (n, title, o = {}) => { const { workspace_id, ...p } = page(n, title, o); return 'workspace_id' in o ? { ...p, workspace_id } : p; };
+const app = (await call('POST', '/tokens', { name: 'Drafts', app_name: 'Hookmill' })).token;
+const agent = (await call('POST', '/tokens', { name: 'Claude on my laptop' })).token;
+await call('POST', '/sync/push', { device_id: id(998), changes: [
+  written(20, 'Launch thread', { icon: '🧵', cover: 'preset:ribbons', content: 'Seven posts, one idea each.\n\nStart with the drawer that would not close.\n' }),
+  written(21, 'Week 51 ideas', { icon: '🗓️', content: '- A film of the kiln cooling\n- Why the index has no arrows\n' }),
+  written(22, 'Alt text for the harbour set', { content: 'Short, plain, in the order the eye goes.\n' }),
+  written(23, 'Second draft', { parent_id: id(20), content: 'Shorter.\n' }),
+  written(24, 'Post about the greenhouse', { icon: '🏡', workspace_id: null, content: 'Written before the collection was there.\n' }),
+] }, app);
+await call('POST', '/sync/push', { device_id: id(997), changes: [
+  page(30, 'Meeting summary', { icon: '🧭', content: 'Decided: glaze tests on Friday.\n' }),
+  page(31, 'Kiln wiring notes', { content: 'Three phases, one of them tired.\n' }),
+] }, agent);
 console.log('Seeded: demo / demo-password-1');

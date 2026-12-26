@@ -10,7 +10,7 @@ import { suggestedCover } from '../core/cover.js';
 import { get } from '../api.js';
 import { isConflict, titleOf } from '../store.js';
 
-const SORTS = [['index', 'As in the index'], ['edited', 'Last edited'], ['created', 'Newest first'], ['title', 'Title']];
+const SORTS = [['index', 'My order'], ['edited', 'Last edited'], ['created', 'Newest first'], ['title', 'Title']];
 const latest = (f) => (a, b) => (a[f] === b[f] ? 0 : a[f] < b[f] ? 1 : -1);
 const by = {
   edited: latest('updated_at'),
@@ -110,8 +110,7 @@ export class SpaceView {
     this.iconBtn.replaceChildren(w.icon ?? h('span', { class: w.color ? `c-${w.color}` : '' }, icon('space', 60)));
     this.iconBtn.classList.toggle('drawn', !w.icon);
     this.chips.replaceChildren(...(w.cover ? [] : [h('button', { onclick: () => this.save({ cover: suggestedCover() }) }, icon('cover', 16), 'Add cover')]));
-    const pages = `${n} page${n === 1 ? '' : 's'}`;
-    this.about.textContent = isCollection(w) ? `${pages} · What ${w.app_name} writes lands here` : pages;
+    this.about.textContent = [n ? `${n} page${n === 1 ? '' : 's'}` : '', isCollection(w) ? `What ${w.app_name} writes lands here` : ''].filter(Boolean).join(' · ');
     const { mode, sort } = this.look;
     for (const b of this.modes.children) b.setAttribute('aria-checked', String(b.dataset.mode === mode));
     const label = SORTS.find(([k]) => k === sort)?.[1];

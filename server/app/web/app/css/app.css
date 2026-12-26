@@ -420,7 +420,9 @@ dialog::backdrop { background: light-dark(rgb(20 24 34 / .34), rgb(0 0 0 / .55))
 .space-page .page-icon.drawn span { display: block; }
 .space-page .page-icon.drawn .ic { display: block; stroke-width: 1.1; }
 .space-page.has-cover .page-icon.drawn { background: var(--bg); padding: 6px 10px; margin-left: -10px; }
+.space-page .page-icon.drawn:not([hidden]) + .chips { margin: -36px 0 0 72px; }
 .space-page .title { padding-bottom: 2px; }
+.about:empty { display: none; }
 .about { color: var(--soft); }
 .space-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 0 16px; }
 .find { display: flex; align-items: center; flex: 0 1 280px; position: relative; color: var(--faint); }
@@ -428,8 +430,8 @@ dialog::backdrop { background: light-dark(rgb(20 24 34 / .34), rgb(0 0 0 / .55))
 .find input { padding-left: 33px !important; min-height: 34px !important; color: var(--ink); }
 .seg.icons button { display: grid; place-items: center; padding: 0; width: 32px; height: 28px; color: var(--soft); }
 .seg.icons button[aria-checked=true] { color: var(--ink); }
-.card-spot { position: relative; display: grid; min-width: 0; content-visibility: auto; contain-intrinsic-size: auto 150px; }
-.card-spot > .ib { position: absolute; right: 7px; top: 7px; width: 28px; height: 26px; background: var(--raise); box-shadow: 0 1px 4px rgb(0 0 0 / .25); opacity: 0; transition: opacity .15s ease-out; }
+.card-spot { position: relative; display: grid; min-width: 0; padding: 5px; margin: -5px; content-visibility: auto; contain-intrinsic-size: auto 150px; } /* the padding leaves room for a lifted card */
+.card-spot > .ib { position: absolute; right: 12px; top: 12px; width: 28px; height: 26px; background: var(--raise); box-shadow: 0 1px 4px rgb(0 0 0 / .25); opacity: 0; transition: opacity .15s ease-out; }
 .card-spot:is(:hover, :focus-within) > .ib { opacity: 1; }
 .card-spot .card-page { min-width: 0; min-height: 126px; }
 .card-page .strip { border-radius: 0; padding: 0; }
@@ -482,6 +484,7 @@ dialog::backdrop { background: light-dark(rgb(20 24 34 / .34), rgb(0 0 0 / .55))
 .rows li > .ic { color: var(--soft); }
 .rows b { font-weight: 560; margin-right: 8px; }
 .rows small { display: block; color: var(--soft); }
+.rows .badge { white-space: nowrap; margin-right: 6px; }
 .rows .off { opacity: .6; }
 .rows.plain li { padding: 8px 2px; }
 .good { color: var(--good); }
@@ -575,6 +578,7 @@ span.bad { color: var(--bad); }
   .revs { border-right: 0; border-bottom: 1px solid var(--line); }
   .door-wrap { align-items: flex-end; padding: 34vh 14px 14px; }
   .rows li { flex-wrap: wrap; }
+  .keys-made li > div { flex-basis: 210px !important; }
   input:not([type=checkbox], [type=radio]), textarea { font-size: 16px; }
   .ask.wide { padding: 16px; }
 }

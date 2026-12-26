@@ -442,4 +442,274 @@ describe('web app', { concurrency: 4 }, () => {
     await p.click('.seg button:has-text("Dark")');
     assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(27, 27, 28)');
   });
+
+  // --- collections (0.9.0) -------------------------------------------------------------------
+
+  const spaceId = (p, name) => p.evaluate((n) => [...paperloft.store.tree.spaces.values()].find((w) => w.name === n)?.id, name);
+  const token = (p, body) => p.evaluate(async (b) => (await (await fetch('/api/v1/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Paperloft': '1' }, body: JSON.stringify(b) })).json()), body);
+  /** What an agent does: pages through a key, without saying where they go. */
+  const write = async (key, titles, more = {}) => {
+    const t = new Date().toISOString();
+    const changes = titles.map((title, i) => ({ id: crypto.randomUUID(), base_rev: 0, title, content: `About ${title}.\n`, sort_order: (i + 1) * 1024, is_favorite: false, created_at: t, updated_at: t, ...more }));
+    const r = await fetch(`${BASE}/api/v1/sync/push`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ device_id: crypto.randomUUID(), changes }) });
+    assert.equal(r.status, 200);
+    return changes.map((c) => c.id);
+  };
+  const fresh = (word) => `${word} ${Math.random().toString(36).slice(2, 7)}`;
+
+  test('collections: their own section below Personal, only when there is one', async (t) => {
+    const p = await visit(t);
+    const heads = () => p.locator('.index .sec h2').allTextContents();
+    assert.deepEqual(await heads(), ['Favorites', 'Workspaces', 'Personal', 'Collections']);
+    const order = await p.evaluate(() => { const y = (s) => document.querySelector(s).getBoundingClientRect().top; const hook = [...document.querySelectorAll('.space')].find((e) => e.textContent.includes('Hookmill')); return [y('[data-spaces]'), y('.sec[data-space=""]'), y('[data-collections]'), hook.getBoundingClientRect().top]; });
+    assert.deepEqual(order, [...order].sort((a, b) => a - b));
+    // The same look as a workspace: no arrow, no tile, a closed one shows its count.
+    await p.click('.space:has-text("Hookmill") .space-name');
+    assert.match(await p.locator('.space:has-text("Hookmill") .count').textContent(), /^\d+$/);
+    await p.click('.space:has-text("Hookmill") .space-name');
+    assert.equal(await p.locator('.space .twist').count(), 0);
+    // An account without one doesn't see the section.
+    const none = await p.evaluate(() => { const keep = [...paperloft.store.spaces]; for (const [id, w] of keep) if (w.kind === 'app') paperloft.store.spaces.delete(id); paperloft.store.cachedTree = null; paperloft.index.draw(); const n = document.querySelectorAll('[data-collections]').length; for (const [id, w] of keep) paperloft.store.spaces.set(id, w); paperloft.store.cachedTree = null; paperloft.index.draw(); return n; });
+    assert.equal(none, 0);
+  });
+
+  test('a collection as a page: cards, list, sorting, search, remembered per workspace', async (t) => {
+    const p = await visit(t);
+    const app = fresh('Bookbot');
+    const { token: key } = await token(p, { name: 'Books', app_name: app });
+    const [one] = await write(key, ['Zebra', 'apple', 'Mango']);
+    await write(key, ['Hidden kernel'], { parent_id: one });
+    await synced(p);
+    const id = await spaceId(p, app);
+    // From the keyboard, from the button and from the menu.
+    await p.focus(`.space[data-space="${id}"] .space-name`);
+    await press(p, `${MOD}+Enter`);
+    await p.waitForSelector(`.space-page .title:has-text("${app}")`);
+    assert.match(p.url(), new RegExp(`#/w/${id}$`));
+    await p.goBack();
+    await p.hover(`.space[data-space="${id}"]`);
+    await p.click(`.space[data-space="${id}"] [aria-label="Open ${app} as a page"]`);
+    await p.waitForSelector('.space-page');
+    assert.match(await p.locator('.about').textContent(), new RegExp(`^4 pages · What ${app} writes lands here$`));
+    const cards = () => p.locator('[data-card] :is(b, .name)').allTextContents();
+    assert.deepEqual(await cards(), ['Zebra', 'apple', 'Mango']);
+    assert.equal(await p.locator('.card-page .cx').first().textContent(), 'About Zebra.');
+    await p.click('.space-tools .btn:has-text("My order")');
+    await p.click('.menu .mi:has-text("Title")');
+    assert.deepEqual(await cards(), ['apple', 'Mango', 'Zebra']);
+    await p.click('[data-mode=list]');
+    await p.waitForFunction((a) => [...document.querySelectorAll('.maker')].every((m) => m.textContent === a), app);
+    assert.deepEqual(await cards(), ['apple', 'Mango', 'Zebra']);
+    // Search looks into sub-pages and says where they are.
+    await p.fill('.find input', 'kernel');
+    assert.deepEqual(await cards(), ['Hidden kernel']);
+    assert.equal(await p.locator('.list-row small').textContent(), 'Zebra');
+    await p.fill('.find input', 'nothing like this');
+    await p.waitForSelector('.none-here:has-text("nothing like this")');
+    await press(p, 'Escape');
+    assert.equal((await cards()).length, 3);
+    // Another workspace still shows cards; this one keeps the list after a reload.
+    await p.evaluate((i) => paperloft.openSpace(i), await spaceId(p, 'Garden'));
+    await p.waitForSelector('.space-page .cards');
+    await p.goto(`${SITE}/app/?debug#/w/${id}`);
+    await p.reload();
+    await p.waitForSelector('.space-page .list-row');
+    assert.deepEqual(await cards(), ['apple', 'Mango', 'Zebra']);
+    // New page lands in it, and a rename, icon, color and cover reach the server without losing the app.
+    await p.click('.space-tools .primary');
+    await p.waitForSelector('.title:focus');
+    assert.equal(await p.evaluate(() => paperloft.store.tree.spaceOf(paperloft.view.page)), id);
+    await p.goBack();
+    await p.click('.space-page .title');
+    await press(p, `${MOD}+a`);
+    await p.keyboard.type(`${app} shelf`);
+    await press(p, 'Enter');
+    await p.hover('.space-page .head');
+    await p.click('.chips button:has-text("Add cover")');
+    await p.click(`.pagebar [aria-label^="Options"]`);
+    await p.click('.menu .mi:has-text("Color")');
+    await p.click('.menu .mi:has-text("Green")');
+    assert.equal(await synced(p), 'synced');
+    const w = await p.evaluate(async (i) => (await (await fetch('/api/v1/workspaces')).json()).workspaces.find((x) => x.id === i), id);
+    assert.deepEqual([w.name, w.kind, w.app_name, w.color], [`${app} shelf`, 'app', app, 'green']);
+    assert.match(w.cover, /^preset:/);
+    await press(p, `${MOD}+z`);
+    assert.equal(await p.evaluate((i) => paperloft.store.spaces.get(i).color, id), null);
+  });
+
+  test('0 and 300 pages, wide and at 390 px, fit and open fast', async (t) => {
+    for (const viewport of [{ width: 1300, height: 900 }, { width: 390, height: 844 }]) {
+      const p = await visit(t, { viewport });
+      await p.context().route('**/api/**', (r) => r.abort()); // nothing of this reaches the server
+      const { big, empty } = await p.evaluate(() => {
+        const { store } = paperloft;
+        const w = store.createSpace('Three hundred');
+        const t0 = new Date().toISOString();
+        for (let i = 0; i < 300; i += 1) { const pg = { id: crypto.getRandomValues(new Uint32Array(1))[0].toString(16) + i, parent_id: null, workspace_id: w.id, title: i % 9 ? `Page ${i}` : 'A very long title that goes on and on without a single break in its thinking', icon: null, cover: i % 4 ? null : 'preset:tiles', content: 'word '.repeat(60), sort_order: i, is_favorite: false, created_at: t0, updated_at: t0, deleted_at: null, purged: false, rev: 1, base_rev: 1, seq: 0, dirty: false, local_version: 0 }; store.pages.set(pg.id, pg); }
+        store.cachedTree = null;
+        return { big: w.id, empty: store.createSpace('Nothing in it').id };
+      });
+      for (const mode of ['cards', 'list']) {
+        const took = await p.evaluate(([i, m]) => { localStorage.setItem(paperloft.view.spaceView.key, JSON.stringify({ [i]: { mode: m } })); paperloft.home(); const s = performance.now(); paperloft.openSpace(i); document.body.offsetHeight; return performance.now() - s; }, [big, mode]);
+        assert.ok(took < 700, `${mode}: ${took} ms`);
+        assert.equal(await p.locator('[data-card]').count(), 300);
+        assert.ok(await p.evaluate(() => { const m = document.querySelector('.main'); return m.scrollWidth <= m.clientWidth; }), `${mode} is wider than the screen at ${viewport.width}`);
+      }
+      await p.evaluate((i) => paperloft.openSpace(i), empty);
+      await p.waitForSelector('.none-here .btn');
+      assert.equal(await p.locator('.space-tools').isVisible(), false);
+    }
+  });
+
+  test('moving into a collection: by dragging, and with Move to', async (t) => {
+    const p = await visit(t);
+    const app = fresh('Dragbot');
+    const { token: key } = await token(p, { name: 'x', app_name: app });
+    await write(key, ['Already here']);
+    await synced(p);
+    const id = await spaceId(p, app);
+    const page = await newPage(p, 'Wanderer');
+    const child = await p.evaluate((i) => paperloft.store.create({ parent: i, title: 'Rider' }).id, page);
+    await p.locator(`.space[data-space="${id}"]`).scrollIntoViewIfNeeded();
+    await p.dragAndDrop(`.item[data-page="${page}"]`, `.space[data-space="${id}"]`);
+    assert.deepEqual(await p.evaluate((ids) => ids.map((i) => paperloft.store.tree.spaceOf(i)), [page, child]), [id, id]);
+    await press(p, `${MOD}+z`);
+    assert.equal(await p.evaluate((i) => paperloft.store.tree.spaceOf(i), page), null);
+    await p.click('.pagebar [aria-label="Page options"]');
+    await p.click('.menu .mi:has-text("Move to") >> nth=0');
+    await p.waitForSelector('.menu-head:has-text("Collections")');
+    await p.click(`.menu .mi:has-text("${app}")`);
+    assert.equal(await synced(p), 'synced');
+    assert.equal((await remote(p, page)).workspace_id, id);
+  });
+
+  test('deleting a collection: pages to Personal or the Trash, and both can be undone', async (t) => {
+    const p = await visit(t);
+    const app = fresh('Gonebot');
+    const { token: key } = await token(p, { name: 'x', app_name: app });
+    const [a, b] = await write(key, ['Kept', 'Also kept']);
+    await synced(p);
+    const where = () => p.evaluate((ids) => ids.map((i) => [paperloft.store.tree.isLive(i), paperloft.store.tree.spaces.get(paperloft.store.tree.spaceOf(i))?.name ?? null]), [a, b]);
+    const remove = async (choice) => {
+      await p.evaluate((i) => paperloft.openSpace(i), await spaceId(p, app));
+      await p.click('.pagebar [aria-label^="Options"]');
+      await p.click('.menu .mi:has-text("Delete collection")');
+      assert.equal(await p.locator('dialog input[value=keep]').isChecked(), true);
+      if (choice) await p.check(`dialog input[value=${choice}]`);
+      await p.click('dialog .btn.danger');
+      await p.waitForSelector('.toast button');
+    };
+    await remove();
+    assert.deepEqual(await where(), [[true, null], [true, null]]);
+    assert.equal(await p.locator('.home').count(), 1);
+    assert.equal(await synced(p), 'synced');
+    await p.click('.toast button');
+    assert.deepEqual(await where(), [[true, app], [true, app]]);
+    assert.equal(await synced(p), 'synced');
+    assert.equal(await p.evaluate(async (n) => (await (await fetch('/api/v1/workspaces')).json()).workspaces.filter((w) => w.app_name === n && w.kind === 'app').length, app), 1);
+
+    await remove('trash');
+    assert.deepEqual(await where(), [[false, null], [false, null]]);
+    assert.equal(await synced(p), 'synced');
+    assert.notEqual((await remote(p, a)).deleted_at, null);
+    // The app writes meanwhile: its collection is back, and undo uses that one.
+    await write(key, ['Newer']);
+    await synced(p);
+    await press(p, `${MOD}+z`);
+    assert.deepEqual(await where(), [[true, app], [true, app]]);
+    assert.equal(await synced(p), 'synced');
+    assert.equal(await p.evaluate((n) => paperloft.store.tree.collections.filter((w) => w.app_name === n).length, app), 1);
+    assert.equal((await remote(p, b)).deleted_at, null);
+    await press(p, `Shift+${MOD}+z`);
+    assert.deepEqual(await where(), [[false, null], [false, null]]);
+  });
+
+  test('offline: collections open, and changes to them are sent once', async (t) => {
+    const p = await visit(t);
+    const app = fresh('Trainbot');
+    const { token: key } = await token(p, { name: 'x', app_name: app });
+    await write(key, ['On board']);
+    await synced(p);
+    const id = await spaceId(p, app);
+    await p.evaluate(([i, k]) => { localStorage.setItem(k, JSON.stringify({ [i]: { mode: 'list' } })); paperloft.openSpace(i); }, [id, await p.evaluate(() => paperloft.view.spaceView.key)]);
+    await p.waitForSelector(`.maker:has-text("${app}")`);
+    await p.context().route('**/api/**', (r) => r.abort());
+    assert.equal(await synced(p), 'offline');
+    await p.evaluate(() => paperloft.home());
+    await p.evaluate((i) => paperloft.openSpace(i), id);
+    assert.equal(await p.locator('.maker').first().textContent(), app);
+    await p.evaluate((i) => paperloft.store.editSpace(i, { color: 'blue' }), id);
+    await p.click('.space-tools .primary');
+    await p.keyboard.type('From the train');
+    const page = await p.evaluate(() => paperloft.view.page);
+    await p.context().unroute('**/api/**');
+    const sent = [];
+    p.on('request', (r) => { if (r.url().endsWith('/sync/push')) sent.push(r.postDataJSON()); });
+    assert.equal(await synced(p), 'synced');
+    assert.equal(await synced(p), 'synced');
+    assert.deepEqual([sent.flatMap((s) => s.workspaces ?? []).length, sent.flatMap((s) => s.changes).length], [1, 1]);
+    assert.equal((await remote(p, page)).workspace_id, id);
+  });
+
+  test('a record from before 0.9.0 is sent without the fields it does not know', async (t) => {
+    const p = await visit(t);
+    const app = fresh('Oldbot');
+    const { token: key } = await token(p, { name: 'x', app_name: app });
+    await write(key, ['x']);
+    await synced(p);
+    const id = await spaceId(p, app);
+    await p.evaluate((i) => paperloft.store.editSpace(i, { color: 'red' }), id);
+    await synced(p);
+    await p.evaluate((i) => { const w = paperloft.store.spaces.get(i); for (const k of ['kind', 'app_name', 'color', 'cover']) delete w[k]; paperloft.store.editSpace(i, { icon: '🚂' }); }, id);
+    await synced(p);
+    const w = await p.evaluate((i) => paperloft.store.spaces.get(i), id);
+    assert.deepEqual([w.kind, w.app_name, w.color, w.icon], ['app', app, 'red', '🚂']);
+  });
+
+  test('keys for an app, and tidying up with undo', async (t) => {
+    // An account of its own, so other tests don't change what there is to tidy.
+    const owner = await visit(t);
+    const { code } = await owner.evaluate(async () => (await fetch('/api/v1/invites', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Paperloft': '1' }, body: '{"note":""}' })).json());
+    const p = await visit(t, { user: null });
+    await p.goto(`${SITE}/app/?debug#/invite/${code}`);
+    await p.fill('input[autocomplete=username]', `kay${Date.now() % 1e6}`);
+    await p.fill('input[autocomplete=new-password]', 'kays-password');
+    await p.click('button[type=submit]');
+    await p.waitForFunction(() => window.paperloft?.sync.state === 'synced');
+    await p.evaluate(() => paperloft.go('#/settings/ai'));
+    // Without an app: as before.
+    await p.fill('[aria-label="Key name"]', 'Plain agent');
+    await p.click('.btn:has-text("Make a key")');
+    const plain = await p.locator('dialog .snippet pre').first().textContent();
+    await p.click('dialog .btn:has-text("Done")');
+    const early = await write(plain, ['Early one', 'Early two', 'Early three']);
+    await synced(p);
+    assert.equal(await p.locator('[data-collections]').count(), 0);
+    // Then the key gets its app.
+    await p.click('li:has-text("Plain agent") .btn:has-text("Set app")');
+    await p.fill('dialog input', '  Plainbot ');
+    await p.click('dialog .btn.primary');
+    await p.waitForSelector('li:has-text("Plain agent") .badge:has-text("For Plainbot")');
+    const [late] = await write(plain, ['Late one']);
+    await synced(p);
+    await p.waitForSelector('.space:has-text("Plainbot")');
+    assert.deepEqual(await p.evaluate((ids) => ids.map((i) => paperloft.store.page(i).workspace_id !== null), [...early, late]), [false, false, false, true]);
+    // Tidy up: nothing ticked, nothing moves by itself.
+    await p.click('.btn:has-text("Look through them")');
+    await p.waitForSelector('.tidy-group');
+    assert.equal(await p.locator('.ticks input:checked').count(), 0);
+    assert.equal(await p.locator('.tidy-group .primary').isDisabled(), true);
+    await p.check('.ticks li:has-text("Early one") input');
+    await p.check('.ticks li:has-text("Early three") input');
+    await p.fill('[aria-label="Where these pages go"]', 'plainbot');
+    await p.click('.tidy-group .btn:has-text("Move 2 pages to plainbot")');
+    await p.waitForSelector('.toast:has-text("2 pages moved to Plainbot")');
+    const inside = () => p.evaluate((ids) => ids.map((i) => paperloft.store.tree.spaceOf(i) !== null), early);
+    assert.deepEqual(await inside(), [true, false, true]);
+    await p.waitForFunction(() => document.querySelectorAll('.ticks li').length === 1);
+    await p.click('.toast button');
+    await p.waitForSelector('.toast:has-text("2 pages back in Personal")');
+    assert.deepEqual(await inside(), [false, false, false]);
+    assert.equal(await p.locator('.space:has-text("Plainbot")').count(), 1); // the app's own page is still in it
+  });
 });

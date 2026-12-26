@@ -103,7 +103,7 @@ const VIEWS = {
       card(null, 'A key lets an AI agent search, read and edit your notes through MCP. Its edits show up in page history like any other. Make one key per agent, so you can revoke them one by one.',
         h('form.stack', { onsubmit: (e) => { e.preventDefault(); busy(e.submitter, async () => { const t = await post('/tokens', { name: name.value, app_name: forApp.value }); draw(); reveal(t); }); } },
           field('Name', name), field('This key is for (optional)', forApp, FOR), appList, h('div.row', h('button.btn.primary', { type: 'submit' }, 'Make a key')))),
-      card('Keys', null, tokens.length ? h('ul.rows', tokens.map((t) => h('li', icon('key'), h('div', h('b', t.name), t.app_name ? h('span.badge.calm', `For ${t.app_name}`) : null, h('small', `Made ${ago(t.created_at)} · ${t.last_used_at ? `last used ${ago(t.last_used_at)}` : 'never used'}`)), h('button.btn.small', { onclick: () => changeApp(t) }, t.app_name ? 'Change app' : 'Set app'), h('button.btn.small.danger', { onclick: (e) => busy(e.currentTarget, async () => {
+      card('Keys', null, tokens.length ? h('ul.rows.keys-made', tokens.map((t) => h('li', icon('key'), h('div', h('b', t.name), t.app_name ? h('span.badge.calm', `For ${t.app_name}`) : null, h('small', `Made ${ago(t.created_at)} · ${t.last_used_at ? `last used ${ago(t.last_used_at)}` : 'never used'}`)), h('button.btn.small', { onclick: () => changeApp(t) }, t.app_name ? 'Change app' : 'Set app'), h('button.btn.small.danger', { onclick: (e) => busy(e.currentTarget, async () => {
         if (!await confirmBox(`Revoke “${t.name}”?`, 'Whatever uses this key loses access to your notes at once.', 'Revoke')) return;
         await del(`/tokens/${t.id}`);
         draw();
