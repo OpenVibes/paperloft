@@ -150,6 +150,7 @@ class App {
       this.content.replaceChildren(this.view.spaceView.el);
       this.view.spaceView.show(arg);
       this.index.draw();
+      this.index.body.querySelector('.space.here')?.scrollIntoView({ block: 'nearest' });
     } else {
       const views = { home: () => this.#home(), ask: () => this.asker.el, trash: () => this.#trash(), settings: () => settingsView(this, arg) };
       this.content.replaceChildren((views[this.view.name] ?? views.home)());

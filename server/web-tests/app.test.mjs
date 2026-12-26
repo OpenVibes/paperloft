@@ -486,6 +486,7 @@ describe('web app', { concurrency: 4 }, () => {
     await press(p, `${MOD}+Enter`);
     await p.waitForSelector(`.space-page .title:has-text("${app}")`);
     assert.match(p.url(), new RegExp(`#/w/${id}$`));
+    assert.ok(await p.evaluate(() => { const r = document.querySelector('.space.here').getBoundingClientRect(); const b = document.querySelector('.index-body').getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; }));
     await p.goBack();
     await p.hover(`.space[data-space="${id}"]`);
     await p.click(`.space[data-space="${id}"] [aria-label="Open ${app} as a page"]`);
