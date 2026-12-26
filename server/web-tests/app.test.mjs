@@ -562,7 +562,7 @@ describe('web app', { concurrency: 4 }, () => {
   });
 
   test('moving into a collection: by dragging, and with Move to', async (t) => {
-    const p = await visit(t);
+    const p = await visit(t, { viewport: { width: 1300, height: 9000 } }); // tall: a test drag cannot scroll
     const app = fresh('Dragbot');
     const { token: key } = await token(p, { name: 'x', app_name: app });
     await write(key, ['Already here']);
