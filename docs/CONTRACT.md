@@ -608,3 +608,19 @@ collections have their own section below Personal, shown only when there is one.
 whether its pages go to Personal or the Trash; the Trash is the client's doing: it trashes the pages it
 knows of and purges the workspace, so a page an app wrote meanwhile ends up in Personal.
 Addresses: `/app/#/p/<page id>`, `#/w/<workspace id>`, `#/ask`, `#/trash`, `#/settings/<section>`, `#/invite/<code>`, `#/reset/<code>`.
+
+### 8.2 Collections in the macOS and Android apps (0.9.0)
+Like the web app: a **Collections** section below Personal, only when there is one; "Open as a page" (macOS:
+button on hover, menu, Option+Command+O; Android: the options menu, or the name above a page) with cards or a
+list, sorting and search, remembered per workspace on the device; deleting asks Personal or Trash, and can be
+undone; a key can be for an app; Tidy up. An app never makes a collection by itself.
+- **After the update** both apps pull once from cursor 0 to learn `kind`, `app_name`, `color` and `cover`. That
+  pull marks nothing as changed and leaves unsent edits, and pages the server had refused, alone.
+- **What isn't known isn't sent:** until a server has told an app a workspace's `color` or `cover`, a push leaves
+  the key out. `kind` and `app_name` go out only with a new workspace.
+- **Order of a push:** live workspaces, pages, then deleted workspaces, so that a page moved out of a workspace
+  before it was deleted stays where it went.
+- **Undoing a deletion** the server already knows of makes a new workspace with the same name, look and app, or
+  uses the app's collection if it was made again meanwhile. Pages that were moved elsewhere since stay there.
+- **Older servers:** below version 0.9.0, or when a new address answers 404 or 405, everything new is hidden and
+  every workspace is an ordinary one.

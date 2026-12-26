@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "notessync_session")
+internal val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "notessync_session")
 
 data class SessionState(
     val serverUrl: String = "",

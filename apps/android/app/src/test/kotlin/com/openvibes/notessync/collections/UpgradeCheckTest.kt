@@ -2,25 +2,20 @@ package com.openvibes.notessync.collections
 
 import android.app.Application
 import android.database.sqlite.SQLiteDatabase
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStoreFile
 import com.openvibes.notessync.data.local.NotesDatabase
 import com.openvibes.notessync.data.local.SessionStore
 import com.openvibes.notessync.data.local.TextEncryptor
+import com.openvibes.notessync.data.local.sessionDataStore
 import com.openvibes.notessync.data.remote.PageDto
 import com.openvibes.notessync.data.remote.WorkspaceDto
 import com.openvibes.notessync.data.sync.RoomPageSyncStore
 import com.openvibes.notessync.data.sync.SyncEngine
 import com.openvibes.notessync.data.sync.SyncRemoteApi
 import com.openvibes.notessync.data.sync.SyncResult
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -120,14 +115,11 @@ class UpgradeCheckTest {
 
     /** The cursor of a version that knew nothing of collections counts as 0, once. */
     @Test fun `everything is pulled once more`() = runBlocking {
-        val job = Job()
-        val old = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) { testContext.preferencesDataStoreFile("notessync_session") }
-        old.edit {
+        testContext.sessionDataStore.edit {
             it[longPreferencesKey("sync_cursor")] = 9000
             it[intPreferencesKey("sync_cursor_schema")] = 3
             it[stringPreferencesKey("device_id")] = "d"
         }
-        job.cancelAndJoin()
         val session = SessionStore(testContext, object : TextEncryptor {
             override fun encrypt(plainText: String) = plainText
             override fun decrypt(encoded: String) = encoded
