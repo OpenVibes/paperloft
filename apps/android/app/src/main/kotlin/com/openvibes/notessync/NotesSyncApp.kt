@@ -18,9 +18,10 @@ import com.openvibes.notessync.data.sync.RoomPageSyncStore
 import com.openvibes.notessync.data.sync.SyncCoordinator
 import com.openvibes.notessync.data.sync.SyncEngine
 
-class AppContainer(application: Application) {
-    val database: NotesDatabase by lazy { NotesDatabase.getInstance(application) }
-    val sessionStore: SessionStore by lazy { SessionStore(application) }
+/** Open, so that tests can put their own database and session in. */
+open class AppContainer(application: Application) {
+    open val database: NotesDatabase by lazy { NotesDatabase.getInstance(application) }
+    open val sessionStore: SessionStore by lazy { SessionStore(application) }
     val apiClient: ApiClient by lazy { ApiClient(sessionStore) }
     val fileCache: FileCache by lazy { FileCache(application, apiClient) }
     val syncEngine: SyncEngine by lazy {
@@ -52,15 +53,17 @@ class AppContainer(application: Application) {
     }
 }
 
-class NotesSyncApp : Application(), ImageLoaderFactory {
+open class NotesSyncApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
+        container = makeContainer()
         container.syncCoordinator.start()
     }
+
+    protected open fun makeContainer() = AppContainer(this)
 
     /** Coil also loads `nsfile://` images (uploaded files) through the app's file cache. */
     override fun newImageLoader(): ImageLoader =

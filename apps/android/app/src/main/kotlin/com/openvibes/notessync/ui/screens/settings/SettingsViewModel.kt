@@ -36,6 +36,8 @@ data class SettingsUiState(
     val tokensOfflineMessage: String? = null,
     val newlyCreatedSecretToken: String? = null,
     val isCreatingToken: Boolean = false,
+    /** Why the app of a key could not be changed. */
+    val tokenProblem: String? = null,
     /** Hides what came with server 0.9.0. */
     val serverIsOld: Boolean = false,
     /** Apps there are already, to choose from when saying what a key is for. */
@@ -212,13 +214,13 @@ class SettingsViewModel(
         viewModelScope.launch {
             try {
                 val changed = container.apiClient.setTokenApp(tokenId, app.trim())
-                _uiState.update { state -> state.copy(tokens = state.tokens.map { if (it.id == tokenId) changed else it }) }
+                _uiState.update { state -> state.copy(tokenProblem = null, tokens = state.tokens.map { if (it.id == tokenId) changed else it }) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // 405: the address is there, but this server can't change a key. 404 is a key that is gone.
                 if (e is ApiException.HttpError && e.httpCode == 405) container.serverAge.noteMissingEndpoint()
-                else _uiState.update { it.copy(tokensOfflineMessage = e.message ?: "Could not change the key") }
+                else _uiState.update { it.copy(tokenProblem = e.message ?: "Could not change the key") }
             }
         }
     }

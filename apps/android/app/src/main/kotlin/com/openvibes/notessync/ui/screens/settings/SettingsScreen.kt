@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -380,6 +381,9 @@ fun SettingsScreen(
                             )
                         } else {
                             HorizontalDivider()
+                            state.tokenProblem?.let {
+                                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                            }
                             for (tok in state.tokens) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -398,9 +402,11 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
-                                    }
-                                    if (!state.serverIsOld) {
-                                        TextButton(onClick = { changing = tok }) { Text(if (tok.appName == null) "Set app" else "Change app") }
+                                        if (!state.serverIsOld) {
+                                            TextButton({ changing = tok }, Modifier.defaultMinSize(minWidth = 1.dp), contentPadding = PaddingValues(0.dp)) {
+                                                Text(if (tok.appName == null) "Set app" else "Change app")
+                                            }
+                                        }
                                     }
                                     IconButton(onClick = { viewModel.revokeToken(tok.id) }) {
                                         Icon(

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -144,80 +145,83 @@ fun SpaceScreen(
     val over = if (cover != null) 1f - ((gone - 0.75f) / 0.25f).coerceIn(0f, 1f) else 0f
     StatusBarIcons(light = over > 0.5f && cover?.isPale == false && !drawerOpen)
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val side = ((maxWidth - 960.dp) / 2).coerceAtLeast(20.dp)
-        val cards = look.mode == SpaceLook.Mode.CARDS
-        LazyVerticalGrid(
-            // Larger text needs wider cards.
-            columns = if (cards) GridCells.Adaptive(150.dp * density.fontScale.coerceIn(1f, 1.6f)) else GridCells.Fixed(1),
-            state = grid,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = side, end = side, top = if (cover == null) statusBar + BAR else 0.dp, bottom = 120.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (cards) 12.dp else 0.dp),
-        ) {
-            item(key = "top", span = { GridItemSpan(maxLineSpan) }) {
-                SpaceTop(
-                    space = space,
-                    about = listOfNotNull(
-                        if (inside.isNotEmpty()) pagesCounted(inside.size) else null,
-                        if (space.isCollection) "What ${space.appName ?: "the app"} writes lands here" else null,
-                    ).joinToString("  ·  "),
-                    cover = cover,
-                    side = side,
-                    coverHeight = SPACE_COVER + statusBar,
-                    canCover = !serverIsOld,
-                    onIcon = { icon = true },
-                    onName = { rename = true },
-                    onCover = { coverPicker = true },
-                    onAddCover = { actions.setWorkspaceCover(space.id, randomCover()) },
-                )
-            }
-            if (inside.isNotEmpty()) {
-                item(key = "tools", span = { GridItemSpan(maxLineSpan) }) {
-                    SpaceTools(space.name, query, { query = it }, look, onLook)
-                }
-            }
-            if (shown.isEmpty()) {
-                item(key = "nothing", span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        when {
-                            words.isNotEmpty() -> "No page in ${space.name} has “$words” in it."
-                            space.isCollection -> "Nothing here yet. The next page ${space.appName ?: "the app"} writes appears here, and you can move pages in yourself."
-                            else -> "Nothing here yet. Tap the round button to write the first page."
-                        },
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 18.dp),
+    Surface(color = MaterialTheme.colorScheme.background) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val side = ((maxWidth - 960.dp) / 2).coerceAtLeast(20.dp)
+            val cards = look.mode == SpaceLook.Mode.CARDS
+            LazyVerticalGrid(
+                // Larger text needs wider cards.
+                columns = if (cards) GridCells.Adaptive(150.dp * density.fontScale.coerceIn(1f, 1.6f)) else GridCells.Fixed(1),
+                state = grid,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = side, end = side, top = if (cover == null) statusBar + BAR else 0.dp, bottom = 120.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (cards) 12.dp else 0.dp),
+            ) {
+                item(key = "top", span = { GridItemSpan(maxLineSpan) }) {
+                    SpaceTop(
+                        space = space,
+                        about = listOfNotNull(
+                            if (inside.isNotEmpty()) pagesCounted(inside.size) else null,
+                            if (space.isCollection) "What ${space.appName ?: "the app"} writes lands here" else null,
+                        ).joinToString("  ·  "),
+                        cover = cover,
+                        side = side,
+                        coverHeight = SPACE_COVER + statusBar,
+                        canCover = !serverIsOld,
+                        onIcon = { icon = true },
+                        onName = { rename = true },
+                        onCover = { coverPicker = true },
+                        onAddCover = { actions.setWorkspaceCover(space.id, randomCover()) },
                     )
                 }
+                if (inside.isNotEmpty()) {
+                    item(key = "tools", span = { GridItemSpan(maxLineSpan) }) {
+                        // The list has no gaps between its rows; without this the search box would jump when switching.
+                        Box(Modifier.padding(top = if (cards) 0.dp else 12.dp)) { SpaceTools(space.name, query, { query = it }, look, onLook) }
+                    }
+                }
+                if (shown.isEmpty()) {
+                    item(key = "nothing", span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            when {
+                                words.isNotEmpty() -> "No page in ${space.name} has “$words” in it."
+                                space.isCollection -> "Nothing here yet. The next page ${space.appName ?: "the app"} writes appears here, and you can move pages in yourself."
+                                else -> "Nothing here yet. Tap the round button to write the first page."
+                            },
+                            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 18.dp),
+                        )
+                    }
+                }
+                items(shown, key = { it.id }, contentType = { look.mode }) { page ->
+                    if (cards) PageCard(page, space.tint, note(page, false), { actions.open(page.id) }, { pageMenu = page })
+                    else PageListRow(page, note(page, true), { actions.open(page.id) }, { pageMenu = page })
+                }
             }
-            items(shown, key = { it.id }, contentType = { look.mode }) { page ->
-                if (cards) PageCard(page, space.tint, note(page, false), { actions.open(page.id) }, { pageMenu = page })
-                else PageListRow(page, note(page, true), { actions.open(page.id) }, { pageMenu = page })
+
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = if (cover != null) 1f - over else 1f))
+                    .statusBarsPadding().height(BAR).padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BarButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onNavigateBack, over = over)
+                Text(
+                    listOfNotNull(space.icon, space.name).joinToString(" "),
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 6.dp).alpha(barTitle),
+                )
+                BarButton(Icons.Outlined.MoreHoriz, "Options for ${space.name}", { menu = true }, over = over)
             }
-        }
 
-        Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = if (cover != null) 1f - over else 1f))
-                .statusBarsPadding().height(BAR).padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", onNavigateBack, over = over)
-            Text(
-                listOfNotNull(space.icon, space.name).joinToString(" "),
-                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 6.dp).alpha(barTitle),
-            )
-            BarButton(Icons.Outlined.MoreHoriz, "Options for ${space.name}", { menu = true }, over = over)
-        }
-
-        Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp)) {
-            FloatingActionButton(
-                onClick = { actions.create(null, space.id) },
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            ) { Icon(Icons.Outlined.EditNote, contentDescription = "New page", modifier = Modifier.size(28.dp)) }
+            Box(Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp)) {
+                FloatingActionButton(
+                    onClick = { actions.create(null, space.id) },
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                ) { Icon(Icons.Outlined.EditNote, contentDescription = "New page", modifier = Modifier.size(28.dp)) }
+            }
         }
     }
 
