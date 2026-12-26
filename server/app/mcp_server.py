@@ -17,17 +17,18 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.deps import authenticate_bearer_header
+from app.deps import Identity, identify_bearer
 from app.errors import AppError, error_response
 from app.models import Page, User, Workspace
-from app.schemas import SyncChangeIn, SyncWorkspaceChangeIn, now_utc_ms
+from app.schemas import KeyRef, PageOut, SyncChangeIn, SyncWorkspaceChangeIn, WorkspaceOut, now_utc_ms
 from app.services import ai as ai_service
+from app.services import collections as collections_service
 from app.services import files as files_service
 from app.services import tables as tables_service
 from app.services import taste as taste_service
 from app.services.merge import canonical_content
 from app.services import pages as pages_service
-from app.services.pages import COVER_PRESETS
+from app.services.pages import COVER_PRESETS, WORKSPACE_COLORS
 from app.services import search as search_service
 from app.services.ollama import OllamaClient
 
@@ -40,6 +41,7 @@ Workflow:
 - Use `search_notes` followed by `read_page` to find and inspect relevant notes before editing.
 - Use `list_workspaces` to see workspaces, `list_pages` or `get_page_tree` to browse the page hierarchy (unassigned pages live in Personal; filter by `workspace_id` as a UUID, workspace name, or `"personal"`).
 - Use `create_workspace`, `update_workspace`, `delete_workspace` (moves its pages safely to Personal without deleting them), and `move_page` (`workspace_id` or `new_parent_id`) to organize pages into, between, or out of workspaces.
+- Pages you write for an app go into that app's collection (a workspace kept for one app): a key made for an app puts them there by itself, otherwise name it with `collection` on `create_page` or `import_text`.
 - Prefer `edit_page` for targeted changes (each `old_text` must match uniquely; pass `expected_rev` to prevent overwriting concurrent edits), `append_to_page` to add content to the end of a page or section, and `update_page` when replacing an entire title or body.
 - All page IDs are UUID v4 strings. Always preserve IDs when referencing pages.
 
@@ -55,9 +57,16 @@ Markdown subset (all content uses canonical Markdown):
 - Inline: `**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[text](https://...)`, and page links `[Title](page://<page-id>)`
 """
 
-_current_mcp_user: contextvars.ContextVar[User | None] = contextvars.ContextVar(
-    "notessync_mcp_user", default=None
+_current_caller: contextvars.ContextVar[Identity | None] = contextvars.ContextVar(
+    "notessync_mcp_caller", default=None
 )
+
+_COLOR_HELP = "One of " + ", ".join(WORKSPACE_COLORS)
+_COLLECTION_HELP = (
+    "Optional collection or workspace, by name or UUID; made if no such name exists. "
+    "Instead of workspace_id, not with it (ignored when parent_id is given)."
+)
+_SPACE_COVER_HELP = "Banner of the workspace's own page, in the same form as a page's cover"
 
 _HEADING_LINE_RE = re.compile(r"^(#{1,3}) (.*)$")
 _FENCE_LINE_RE = re.compile(r"^(```+|~~~+)(.*)$")
@@ -100,6 +109,10 @@ def _fmt_ts(dt: datetime | None) -> str:
         return "null"
     utc = dt.astimezone(timezone.utc)
     return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
+
+
+def _kind_label(ws: Workspace | WorkspaceOut) -> str:
+    return f"kind: app, collection of {ws.app_name}" if ws.kind == "app" else "kind: own"
 
 
 def _strip_heading_hashes(raw: str) -> str:
@@ -201,34 +214,6 @@ def _append_content_text(
     return "\n".join(new_lines) + "\n"
 
 
-async def _next_append_sort_order(
-    session: AsyncSession,
-    *,
-    user_id: uuid.UUID,
-    parent_id: uuid.UUID | None,
-    workspace_id: uuid.UUID | None = None,
-) -> float:
-    parent_filter = (
-        Page.parent_id == parent_id if parent_id is not None else Page.parent_id.is_(None)
-    )
-    conditions = [
-        Page.user_id == user_id,
-        parent_filter,
-        Page.purged.is_(False),
-    ]
-    if parent_id is None:
-        if workspace_id is None:
-            conditions.append(Page.workspace_id.is_(None))
-        else:
-            conditions.append(Page.workspace_id == workspace_id)
-    max_sort = await session.scalar(
-        select(func.max(Page.sort_order)).where(*conditions)
-    )
-    if max_sort is None:
-        return 1024.0
-    return float(max_sort) + 1024.0
-
-
 async def _resolve_workspace_filter(
     session: AsyncSession,
     *,
@@ -239,44 +224,11 @@ async def _resolve_workspace_filter(
     """Resolve a workspace reference: UUID, exact case-insensitive name, or 'personal' (also 'open'/'none')."""
     if raw is None:
         return None if allow_none else "open"
-    cleaned = raw.strip()
-    if cleaned == "" or cleaned.lower() in ("open", "none"):
-        return "open"
     try:
-        ws_uuid = uuid.UUID(cleaned)
-        ws = await session.scalar(
-            select(Workspace).where(
-                Workspace.id == ws_uuid,
-                Workspace.user_id == user_id,
-                Workspace.purged.is_(False),
-            )
-        )
-        if ws is None:
-            raise ToolError(f"Workspace '{ws_uuid}' not found.")
-        return ws.id
-    except ValueError:
-        pass
-
-    matches = list(
-        (
-            await session.scalars(
-                select(Workspace).where(
-                    Workspace.user_id == user_id,
-                    Workspace.purged.is_(False),
-                    func.lower(Workspace.name) == cleaned.lower(),
-                )
-            )
-        ).all()
-    )
-    if not matches:
-        # "Personal" is what the apps call pages in no workspace. A real workspace of that name wins.
-        if cleaned.lower() == "personal":
-            return "open"
-        raise ToolError(f"Workspace '{cleaned}' not found.")
-    if len(matches) > 1:
-        ids = ", ".join(f"`{m.id}`" for m in matches)
-        raise ToolError(f"Multiple workspaces named '{cleaned}'; pass its UUID instead ({ids}).")
-    return matches[0].id
+        found = await collections_service.find_workspace(session, user_id=user_id, ref=raw)
+    except AppError as exc:
+        raise ToolError(exc.message) from exc
+    return "open" if found is None else found.id
 
 
 async def _resolve_effective_workspace_id(
@@ -341,7 +293,7 @@ class McpAuthASGIApp:
         settings = self.fastapi_app.state.settings
 
         try:
-            user = await authenticate_bearer_header(
+            caller = await identify_bearer(
                 auth_header,
                 session_factory=session_factory,
                 settings=settings,
@@ -353,18 +305,18 @@ class McpAuthASGIApp:
 
         state = scope.setdefault("state", {})
         if isinstance(state, dict):
-            state["user_id"] = str(user.id)
+            state["user_id"] = str(caller.user.id)
 
         child_scope = dict(scope)
         child_scope["path"] = "/"
         child_scope["raw_path"] = b"/"
         child_scope["root_path"] = ""
 
-        token = _current_mcp_user.set(user)
+        token = _current_caller.set(caller)
         try:
             await self.mcp_app(child_scope, receive, send)
         finally:
-            _current_mcp_user.reset(token)
+            _current_caller.reset(token)
 
 
 def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
@@ -382,10 +334,14 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
     )
 
     def _require_user() -> User:
-        user = _current_mcp_user.get()
-        if user is None:
+        caller = _current_caller.get()
+        if caller is None:
             raise ToolError("Authentication context missing.")
-        return user
+        return caller.user
+
+    def _key() -> KeyRef | None:
+        caller = _current_caller.get()
+        return caller.key if caller else None
 
     def _session_factory() -> async_sessionmaker[AsyncSession]:
         return fastapi_app.state.session_factory
@@ -415,7 +371,8 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
 
     @mcp.tool(
         description=(
-            "List active workspaces with id, icon, name, page_count, sort_order, and rev. "
+            "List active workspaces with id, icon, name, kind, page_count, sort_order, and rev. "
+            "Kind `app` is a collection: the place for the pages of the app it names. "
             "Pages without a workspace live in Personal."
         )
     )
@@ -430,14 +387,19 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         lines: list[str] = []
         for ws in workspaces:
             icon_prefix = f"{ws.icon} " if ws.icon else ""
+            color = f", color: {ws.color}" if ws.color else ""
             lines.append(
                 f"- {icon_prefix}**{ws.name}** "
-                f"(id: `{ws.id}`, pages: {ws.page_count}, rev: {ws.rev}, sort_order: {ws.sort_order})"
+                f"(id: `{ws.id}`, {_kind_label(ws)}{color}, pages: {ws.page_count}, rev: {ws.rev}, "
+                f"sort_order: {ws.sort_order})"
             )
         return "\n".join(lines)
 
     @mcp.tool(
-        description="Create a new workspace with a name and optional emoji icon."
+        description=(
+            "Create a new workspace with a name and optional emoji icon, color and cover. "
+            "Not needed for an app's own pages: their collection makes itself."
+        )
     )
     async def create_workspace(
         name: Annotated[str, Field(description="Workspace name (max 120 chars).")],
@@ -445,25 +407,40 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             str | None,
             Field(description="Optional single emoji icon."),
         ] = None,
+        color: Annotated[str | None, Field(description=f"Optional color. {_COLOR_HELP}.")] = None,
+        cover: Annotated[str | None, Field(description=f"Optional. {_SPACE_COVER_HELP}.")] = None,
     ) -> str:
         user = _require_user()
         now = now_utc_ms()
         new_id = uuid.uuid4()
+        key = _key()
         async with _session_factory()() as session:
             async with session.begin():
-                max_sort = await session.scalar(
-                    select(func.max(Workspace.sort_order)).where(
-                        Workspace.user_id == user.id,
-                        Workspace.purged.is_(False),
+                # Named after the key's own app, it is that app's collection, not a second place beside it.
+                own_app = collections_service.means_own_app(name, key)
+                if own_app:
+                    await pages_service.lock_user(session, user.id)
+                    there = await session.scalar(
+                        select(Workspace).where(
+                            Workspace.user_id == user.id,
+                            *pages_service.same_app(key.app_name),
+                        )
                     )
-                )
-                sort_order = 1024.0 if max_sort is None else float(max_sort) + 1024.0
+                    if there is not None:
+                        raise ToolError(
+                            f"{key.app_name} already has its collection (id: `{there.id}`); "
+                            "use `update_workspace` to change it."
+                        )
                 change = SyncWorkspaceChangeIn(
                     id=new_id,
                     base_rev=0,
+                    kind="app" if own_app else "own",
+                    app_name=key.app_name if own_app else None,
                     name=name,
                     icon=icon or None,
-                    sort_order=sort_order,
+                    color=color,
+                    cover=cover,
+                    sort_order=await pages_service.next_workspace_order(session, user.id),
                     created_at=now,
                     updated_at=now,
                     purged=False,
@@ -474,6 +451,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.workspace is None:
                     raise ToolError(res.error or "Failed to create workspace.")
@@ -489,7 +467,8 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
 
     @mcp.tool(
         description=(
-            "Update a workspace's name, icon (pass '' to remove), or order (`after_workspace_id`)."
+            "Update a workspace's or collection's name, icon, color, cover (pass '' to remove one of these), "
+            "or order (`after_workspace_id`). A renamed collection stays the collection of its app."
         )
     )
     async def update_workspace(
@@ -499,15 +478,21 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             str | None,
             Field(description="New emoji icon (pass '' to clear)."),
         ] = None,
+        color: Annotated[
+            str | None, Field(description=f"New color (pass '' to clear). {_COLOR_HELP}.")
+        ] = None,
+        cover: Annotated[
+            str | None, Field(description=f"New cover (pass '' to remove). {_SPACE_COVER_HELP}.")
+        ] = None,
         after_workspace_id: Annotated[
             str | None,
             Field(description="Optional workspace UUID to place this workspace after (or '' to move first)."),
         ] = None,
     ) -> str:
         user = _require_user()
-        if name is None and icon is None and after_workspace_id is None:
+        if all(v is None for v in (name, icon, color, cover, after_workspace_id)):
             raise ToolError(
-                "Provide at least one field to update (name, icon, or after_workspace_id)."
+                "Provide at least one field to update (name, icon, color, cover, or after_workspace_id)."
             )
         now = now_utc_ms()
         async with _session_factory()() as session:
@@ -574,6 +559,8 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     base_rev=existing.rev,
                     name=existing.name if name is None else name,
                     icon=new_icon,
+                    color=existing.color if color is None else color,
+                    cover=existing.cover if cover is None else cover,
                     sort_order=new_sort,
                     created_at=existing.created_at,
                     updated_at=now,
@@ -585,6 +572,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.workspace is None:
                     raise ToolError(res.error or "Failed to update workspace.")
@@ -644,6 +632,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.workspace is None:
                     raise ToolError(res.error or "Failed to delete workspace.")
@@ -710,7 +699,8 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
     @mcp.tool(
         description=(
             "Get an indented outline of the page hierarchy with page IDs. "
-            "When workspaces exist and no root_id or workspace_id is given, groups pages by workspace plus Personal."
+            "When workspaces exist and no root_id or workspace_id is given, groups pages by workspace, then Personal, "
+            "then collections (the pages of one app each)."
         )
     )
     async def get_page_tree(
@@ -823,28 +813,32 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                 _walk(p, 0)
             return "\n".join(lines)
 
-        # Grouped view when workspaces exist.
-        for ws in ws_rows:
-            icon_prefix = f"{ws.icon} " if ws.icon else ""
-            lines.append(f"## {icon_prefix}{ws.name} (workspace_id: `{ws.id}`)")
-            ws_pages = [p for p in top_pages if p.workspace_id == ws.id]
-            if not ws_pages:
+        # Grouped view when workspaces exist: workspaces, Personal, collections.
+        def _section(head: str, pages: list[Page]) -> None:
+            lines.append(f"## {head}")
+            if not pages:
                 lines.append("(empty)")
-            else:
-                for p in ws_pages:
-                    _walk(p, 0)
+            for p in pages:
+                _walk(p, 0)
             lines.append("")
 
-        open_pages = [
-            p for p in top_pages if p.workspace_id is None or p.workspace_id not in live_ws_ids
-        ]
-        lines.append("## Personal")
-        if not open_pages:
-            lines.append("(empty)")
-        else:
-            for p in open_pages:
-                _walk(p, 0)
+        def _workspaces(kind: str) -> None:
+            for ws in ws_rows:
+                if ws.kind != kind:
+                    continue
+                icon_prefix = f"{ws.icon} " if ws.icon else ""
+                of_app = f", collection of {ws.app_name}" if ws.kind == "app" else ""
+                _section(
+                    f"{icon_prefix}{ws.name} (workspace_id: `{ws.id}`{of_app})",
+                    [p for p in top_pages if p.workspace_id == ws.id],
+                )
 
+        _workspaces("own")
+        _section(
+            "Personal",
+            [p for p in top_pages if p.workspace_id is None or p.workspace_id not in live_ws_ids],
+        )
+        _workspaces("app")
         return "\n".join(lines).strip()
 
     @mcp.tool(
@@ -995,11 +989,66 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         header_lines.extend(["", "## Content", "", body if body else "(empty)"])
         return "\n".join(header_lines)
 
+    async def _new_page(
+        *,
+        title: str,
+        content: str,
+        icon: str | None = None,
+        cover: str | None = None,
+        parent_id: uuid.UUID | None = None,
+        workspace_id: str | None = None,
+        collection: str | None = None,
+    ) -> tuple[PageOut, WorkspaceOut | None]:
+        """Every page an agent makes: `place_new_page` says where it goes."""
+        user = _require_user()
+        now = now_utc_ms()
+        async with _session_factory()() as session:
+            async with session.begin():
+                try:
+                    place = await collections_service.place_new_page(
+                        session,
+                        user_id=user.id,
+                        parent_id=parent_id,
+                        workspace_id=workspace_id,
+                        collection=collection,
+                        source="mcp",
+                        key=_key(),
+                    )
+                except AppError as exc:
+                    raise ToolError(exc.message) from exc
+                change = SyncChangeIn(
+                    id=uuid.uuid4(),
+                    base_rev=0,
+                    parent_id=parent_id,
+                    workspace_id=place.workspace_id,
+                    title=title,
+                    icon=icon,
+                    cover=cover or None,
+                    content=canonical_content(content),
+                    sort_order=await pages_service.next_page_order(
+                        session,
+                        user_id=user.id,
+                        parent_id=parent_id,
+                        workspace_id=place.workspace_id,
+                    ),
+                    is_favorite=False,
+                    created_at=now,
+                    updated_at=now,
+                )
+                res = await pages_service.apply_change(
+                    session, user_id=user.id, change=change, source="mcp", key=_key()
+                )
+                if res.status == "rejected" or res.page is None:
+                    raise ToolError(res.error or "Failed to create page.")
+                home = WorkspaceOut.model_validate(place.workspace) if place.workspace else None
+        return res.page, home
+
     @mcp.tool(
         description=(
             "Create a new Markdown note page. Optionally place it inside a workspace (workspace_id as UUID, "
-            "exact name, or 'personal') or under a parent page (sub-pages inherit their parent's workspace). "
-            "Returns the created page's id and rev."
+            "exact name, or 'personal'), in a collection, or under a parent page (sub-pages inherit their "
+            "parent's workspace). With none of these, a key made for an app puts the page into that app's "
+            "collection, any other key into Personal. Returns the created page's id and rev."
         )
     )
     async def create_page(
@@ -1016,6 +1065,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             str | None,
             Field(description="Optional workspace UUID, exact name, or 'personal' (ignored when parent_id is given)."),
         ] = None,
+        collection: Annotated[str | None, Field(description=_COLLECTION_HELP)] = None,
         icon: Annotated[
             str | None,
             Field(description="Optional single emoji icon."),
@@ -1034,56 +1084,18 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
     ) -> str:
         user = _require_user()
         parsed_parent = _parse_optional_parent_id(parent_id)
-        now = now_utc_ms()
-        new_id = uuid.uuid4()
-
-        async with _session_factory()() as session:
-            async with session.begin():
-                target_ws: uuid.UUID | None = None
-                if parsed_parent is not None:
-                    target_ws = await _resolve_effective_workspace_id(
-                        session, user_id=user.id, parent_id=parsed_parent, workspace_id=None
-                    )
-                elif workspace_id is not None:
-                    resolved_ws = await _resolve_workspace_filter(
-                        session, user_id=user.id, raw=workspace_id
-                    )
-                    target_ws = None if resolved_ws == "open" else resolved_ws
-
-                sort_order = await _next_append_sort_order(
-                    session,
-                    user_id=user.id,
-                    parent_id=parsed_parent,
-                    workspace_id=target_ws,
-                )
-                change = SyncChangeIn(
-                    id=new_id,
-                    base_rev=0,
-                    parent_id=parsed_parent,
-                    workspace_id=target_ws,
-                    title=title,
-                    icon=icon,
-                    cover=cover or None,
-                    content=canonical_content(content),
-                    sort_order=sort_order,
-                    is_favorite=False,
-                    created_at=now,
-                    updated_at=now,
-                    deleted_at=None,
-                    purged=False,
-                )
-                res = await pages_service.apply_change(
-                    session,
-                    user_id=user.id,
-                    change=change,
-                    source="mcp",
-                    device_id=None,
-                )
-                if res.status == "rejected" or res.page is None:
-                    raise ToolError(res.error or "Failed to create page.")
-
-        p = res.page
+        p, home = await _new_page(
+            title=title,
+            content=content,
+            icon=icon,
+            cover=cover,
+            parent_id=parsed_parent,
+            workspace_id=workspace_id,
+            collection=collection,
+        )
         ws_line = f"\n- workspace_id: `{p.workspace_id}`" if p.workspace_id else ""
+        if home is not None and home.kind == "app":
+            ws_line += f"\n- collection: {home.name}"
         return (
             f"Created page **{p.title or 'Untitled'}**.\n"
             f"- id: `{p.id}`{ws_line}\n"
@@ -1186,6 +1198,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.page is None:
                     raise ToolError(res.error or "Failed to update page.")
@@ -1280,6 +1293,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.page is None:
                     raise ToolError(res.error or "Failed to edit page.")
@@ -1346,6 +1360,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.page is None:
                     raise ToolError(res.error or "Failed to append to page.")
@@ -1387,7 +1402,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     purged=False,
                 )
                 res = await pages_service.apply_change(
-                    session, user_id=user.id, change=change, source="mcp", device_id=None
+                    session, user_id=user.id, change=change, source="mcp", key=_key()
                 )
                 if res.status == "rejected" or res.page is None:
                     raise ToolError(res.error or failure)
@@ -1689,6 +1704,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.page is None:
                     raise ToolError(res.error or "Failed to move page.")
@@ -1754,6 +1770,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.page is None:
                     raise ToolError(res.error or "Failed to delete page.")
@@ -1814,6 +1831,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                     change=change,
                     source="mcp",
                     device_id=None,
+                    key=_key(),
                 )
                 if res.status == "rejected" or res.page is None:
                     raise ToolError(res.error or "Failed to restore page.")
@@ -2044,8 +2062,8 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         description=(
             "Import the text of an image or PDF: reads a PDF's text layer and runs OCR on images and scanned "
             "pages. Give either `file_id` (an uploaded file, e.g. from an `nsfile://<id>` link in a page) or "
-            "`content_base64`. Returns the text as Markdown paragraphs; pass `page_id` to append it to a page "
-            "instead of returning it all."
+            "`content_base64`. Returns the text as Markdown paragraphs; pass `page_id` to append it to a page, or "
+            "`title` and/or `collection` to keep it as a new page, instead of returning it all."
         )
     )
     async def import_text(
@@ -2063,12 +2081,36 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
             str | None,
             Field(description="With page_id: append at the end of this heading's section."),
         ] = None,
+        collection: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Keep the text as a new page in this collection or workspace, by name or UUID; "
+                    "made if no such name exists."
+                )
+            ),
+        ] = None,
+        title: Annotated[
+            str | None,
+            Field(
+                description=(
+                    "Keep the text as a new page with this title. Without `collection` it goes where "
+                    "`create_page` would put it."
+                )
+            ),
+        ] = None,
     ) -> str:
         user = _require_user()
+        new_page = bool((collection or "").strip() or (title or "").strip())
+        if new_page and page_id:
+            raise ToolError(
+                "Give either `page_id` (append to a page) or `title`/`collection` (a new page), not both."
+            )
         if (file_id is None or not file_id.strip()) == (content_base64 is None or not content_base64.strip()):
             raise ToolError("Give exactly one of `file_id` or `content_base64`.")
         cfg = fastapi_app.state.settings
         try:
+            file_title = "Imported text"
             if content_base64:
                 data, mime = _decode_base64(content_base64), None
             else:
@@ -2076,6 +2118,7 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
                 async with _session_factory()() as session:
                     row = await files_service.get_file(session, user_id=user.id, file_id=fid)
                 data, mime = await files_service.read_bytes(cfg, row), row.mime_type
+                file_title = row.filename.rsplit(".", 1)[0] or file_title
             result = await files_service.extract_text(cfg, data, mime)
         except AppError as exc:
             raise ToolError(exc.message) from exc
@@ -2089,6 +2132,11 @@ def create_mcp_bundle(fastapi_app: FastAPI) -> tuple[FastMCP, ASGIApp]:
         if page_id:
             appended = await append_to_page(page_id=page_id, content=result.text, under_heading=under_heading)
             return summary + "\n\n" + appended
+        if new_page:
+            created = await create_page(
+                title=(title or "").strip() or file_title, content=result.text, collection=collection
+            )
+            return summary + "\n\n" + created
         return summary + "\n\n" + result.text
 
     @mcp.tool(

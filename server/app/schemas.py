@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
@@ -17,6 +18,14 @@ from pydantic import (
 )
 
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
+
+
+@dataclass(frozen=True)
+class KeyRef:
+    """The API key a change came through."""
+
+    id: uuid.UUID
+    app_name: str | None = None
 
 
 def now_utc_ms() -> datetime:
@@ -229,8 +238,23 @@ class AccountLinkListResponse(BaseModel):
     links: list[AccountLinkOut]
 
 
+MAX_APP_NAME_CHARS = 100
+
+
+def clean_app_name(value: str | None) -> str | None:
+    """One line, single spaces, no spaces at the ends; nothing left means no app."""
+    return " ".join(value.split()) or None if value is not None else None
+
+
+AppName = Annotated[
+    str | None, Field(max_length=MAX_APP_NAME_CHARS), AfterValidator(clean_app_name)
+]
+
+
 class CreateTokenRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+    # "This key is for": pages it writes go into that app's collection.
+    app_name: AppName = None
 
     @field_validator("name")
     @classmethod
@@ -241,9 +265,14 @@ class CreateTokenRequest(BaseModel):
         return stripped
 
 
+class PatchTokenRequest(BaseModel):
+    app_name: AppName  # null or "" takes it off
+
+
 class CreateTokenResponse(BaseModel):
     id: uuid.UUID
     name: str
+    app_name: str | None = None
     token: str
     created_at: UTCTimestamp
 
@@ -253,6 +282,7 @@ class ApiTokenOut(BaseModel):
 
     id: uuid.UUID
     name: str
+    app_name: str | None = None
     created_at: UTCTimestamp
     last_used_at: UTCTimestamp | None
 
@@ -273,20 +303,14 @@ class WorkspaceOut(BaseModel):
     purged: bool
     rev: int
     seq: int
+    # `app` = a collection, the place where the pages of `app_name` go.
+    kind: str = "own"
+    app_name: str | None = None
+    color: str | None = None
+    cover: str | None = None
 
 
-class WorkspaceSummaryOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    name: str
-    icon: str | None = None
-    sort_order: float
-    created_at: UTCTimestamp
-    updated_at: UTCTimestamp
-    purged: bool
-    rev: int
-    seq: int
+class WorkspaceSummaryOut(WorkspaceOut):
     page_count: int
 
 
@@ -347,6 +371,7 @@ class RevisionSummaryOut(BaseModel):
     title: str
     icon: str | None
     source: str
+    app_name: str | None = None
     created_at: UTCTimestamp
     chars: int
 
@@ -372,6 +397,12 @@ class SyncWorkspaceChangeIn(BaseModel):
     created_at: UTCTimestamp
     updated_at: UTCTimestamp
     purged: bool = False
+    # Optional on the wire (0.9.0). A change without `color` or `cover` keeps the server's value.
+    # `kind` and `app_name` count only when the workspace is made: no later push changes them.
+    kind: str | None = None
+    app_name: str | None = None
+    color: str | None = None
+    cover: str | None = None
 
 
 class SyncWorkspaceResultOut(BaseModel):
@@ -425,6 +456,72 @@ class SyncPullResponse(BaseModel):
     workspaces: list[WorkspaceOut] = Field(default_factory=list)
     cursor: int
     has_more: bool
+
+
+class MadeByOut(BaseModel):
+    """Who made a page, as far as its history knows."""
+
+    source: str
+    app_name: str | None = None
+    key_name: str | None = None
+
+
+class MadeByResponse(BaseModel):
+    made_by: dict[uuid.UUID, MadeByOut]
+
+
+class SuggestedPageOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    icon: str | None
+    updated_at: UTCTimestamp
+    sub_pages: int
+
+
+class SuggestionGroupOut(BaseModel):
+    """Pages in Personal that the same writer made. `basis` says how much the history knows:
+    `app` = the key was for this app, `key` = only the key is known, `unknown` = neither."""
+
+    basis: Literal["app", "key", "unknown"]
+    app_name: str | None = None
+    key_name: str | None = None
+    note: str
+    pages: list[SuggestedPageOut]
+
+
+class SuggestionsResponse(BaseModel):
+    groups: list[SuggestionGroupOut]
+
+
+class MovePagesRequest(BaseModel):
+    page_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=1000)
+    # Exactly one of the two: the collection of an app, or any workspace by id or name.
+    app_name: AppName = None
+    collection: str | None = Field(default=None, max_length=200)
+
+
+class PageSpotOut(BaseModel):
+    id: uuid.UUID
+    sort_order: FiniteFloat
+
+
+class MovePagesResponse(BaseModel):
+    workspace: WorkspaceOut
+    # Whether this step made the workspace, and where each page was in Personal: send both to `undo`.
+    created: bool
+    moved: list[PageSpotOut]
+
+
+class UndoMoveRequest(BaseModel):
+    workspace_id: uuid.UUID
+    created: bool = False
+    moved: list[PageSpotOut] = Field(..., min_length=1, max_length=1000)
+
+
+class UndoMoveResponse(BaseModel):
+    returned: int
+    # Pages that were moved or deleted since, and so stay where they are.
+    left: int
 
 
 class HealthResponse(BaseModel):

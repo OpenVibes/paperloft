@@ -397,6 +397,7 @@ async def create_api_token(
     *,
     user_id: uuid.UUID,
     name: str,
+    app_name: str | None = None,
 ) -> CreateTokenResponse:
     now = now_utc_ms()
     raw_token = generate_api_token()
@@ -404,6 +405,7 @@ async def create_api_token(
         id=uuid.uuid4(),
         user_id=user_id,
         name=name,
+        app_name=app_name,
         token_hash=hash_token(raw_token),
         created_at=now,
         last_used_at=None,
@@ -413,6 +415,7 @@ async def create_api_token(
     return CreateTokenResponse(
         id=token_row.id,
         name=token_row.name,
+        app_name=token_row.app_name,
         token=raw_token,
         created_at=token_row.created_at,
     )
@@ -429,6 +432,24 @@ async def list_api_tokens(
         .order_by(ApiToken.created_at.desc(), ApiToken.id.desc())
     )
     return [ApiTokenOut.model_validate(r) for r in rows]
+
+
+async def set_token_app(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    token_id: uuid.UUID,
+    app_name: str | None,
+) -> ApiTokenOut:
+    """Says which app a key is for. Pages it wrote before stay where they are."""
+    async with session.begin():
+        row = await session.scalar(
+            select(ApiToken).where(ApiToken.id == token_id, ApiToken.user_id == user_id)
+        )
+        if row is None:
+            raise AppError(404, "not_found", "API token not found.")
+        row.app_name = app_name
+        return ApiTokenOut.model_validate(row)
 
 
 async def delete_api_token(

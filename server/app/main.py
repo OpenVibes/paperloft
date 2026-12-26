@@ -16,7 +16,7 @@ from app.db import create_engine, create_session_factory
 from app.errors import error_response, register_exception_handlers
 from app.logging import configure_logging
 from app.mcp_server import create_mcp_bundle
-from app.routers import accounts, auth, files, health, pages, search_ai, sync
+from app.routers import accounts, auth, collections, files, health, pages, search_ai, sync
 from app.routers.web import mount_web
 from app.services.indexer import IndexWorker, verify_embedding_dimension
 from app.services.ollama import OllamaClient
@@ -213,6 +213,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(accounts.router)
     application.include_router(sync.router)
     application.include_router(pages.router)
+    application.include_router(collections.router)
     application.include_router(search_ai.router)
     application.include_router(files.router)
 

@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.db import create_engine, create_session_factory
 from app.models import User
-from app.schemas import normalize_username, now_utc_ms
+from app.schemas import MAX_APP_NAME_CHARS, clean_app_name, normalize_username, now_utc_ms
 from app.services.auth import create_api_token, hash_password
 
 
@@ -68,7 +68,7 @@ async def _cmd_create_user(username_raw: str, password_stdin: bool) -> int:
         await engine.dispose()
 
 
-async def _cmd_create_token(username_raw: str, name_raw: str) -> int:
+async def _cmd_create_token(username_raw: str, name_raw: str, app_raw: str | None = None) -> int:
     try:
         username = normalize_username(username_raw)
     except ValueError as exc:
@@ -78,6 +78,10 @@ async def _cmd_create_token(username_raw: str, name_raw: str) -> int:
     name = name_raw.strip()
     if not (1 <= len(name) <= 100):
         print("Error: token name must be 1-100 characters.", file=sys.stderr)
+        return 1
+    app_name = clean_app_name(app_raw)
+    if app_name and len(app_name) > MAX_APP_NAME_CHARS:
+        print(f"Error: app name must be at most {MAX_APP_NAME_CHARS} characters.", file=sys.stderr)
         return 1
 
     settings = get_settings()
@@ -91,7 +95,9 @@ async def _cmd_create_token(username_raw: str, name_raw: str) -> int:
             return 1
 
         async with session_factory() as session:
-            created = await create_api_token(session, user_id=user.id, name=name)
+            created = await create_api_token(
+                session, user_id=user.id, name=name, app_name=app_name
+            )
 
         print(f"Created token '{created.name}' (id={created.id}) for '{username}'.")
         print(f"Token (shown once): {created.token}")
@@ -161,6 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
     ct = sub.add_parser("create-token", help="Create a personal API token (nsk_...)")
     ct.add_argument("username", help="Owner username")
     ct.add_argument("name", help="Human-readable token name")
+    ct.add_argument("--app", help="The app this key is for; its new pages go into that app's collection")
 
     rx = sub.add_parser("reindex", help="Enqueue pages for background indexing")
     rx.add_argument(
@@ -179,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "create-user":
         return asyncio.run(_cmd_create_user(args.username, args.password_stdin))
     if args.command == "create-token":
-        return asyncio.run(_cmd_create_token(args.username, args.name))
+        return asyncio.run(_cmd_create_token(args.username, args.name, args.app))
     if args.command == "reindex":
         return asyncio.run(_cmd_reindex(args.all))
     parser.print_help()

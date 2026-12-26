@@ -7,9 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.db import get_session
-from app.deps import get_app_settings, get_current_user
+from app.deps import Identity, get_app_settings, get_current_user, get_person
 from app.models import User
 from app.schemas import (
+    ApiTokenOut,
     AuthResponse,
     CreateTokenRequest,
     CreateTokenResponse,
@@ -18,6 +19,7 @@ from app.schemas import (
     MeResponse,
     NoteTasteIn,
     NoteTasteOut,
+    PatchTokenRequest,
     RefreshRequest,
     RegisterRequest,
     TokenListResponse,
@@ -119,6 +121,19 @@ async def create_token(
         session,
         user_id=current_user.id,
         name=body.name,
+        app_name=body.app_name,
+    )
+
+
+@router.patch("/tokens/{token_id}", response_model=ApiTokenOut)
+async def patch_token(
+    token_id: uuid.UUID,
+    body: PatchTokenRequest,
+    person: Identity = Depends(get_person),
+    session: AsyncSession = Depends(get_session),
+) -> ApiTokenOut:
+    return await auth_service.set_token_app(
+        session, user_id=person.user.id, token_id=token_id, app_name=body.app_name
     )
 
 

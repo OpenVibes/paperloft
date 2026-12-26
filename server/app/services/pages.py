@@ -4,13 +4,15 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import ColumnElement, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import AppError
 from app.models import IndexQueue, Page, PageChunk, PageRevision, Workspace
 from app.schemas import (
+    MAX_APP_NAME_CHARS,
+    KeyRef,
     PageOut,
     PageSummaryOut,
     RevisionOut,
@@ -23,6 +25,7 @@ from app.schemas import (
     SyncWorkspaceResultOut,
     WorkspaceOut,
     WorkspaceSummaryOut,
+    clean_app_name,
     normalize_utc_ms,
     now_utc_ms,
 )
@@ -37,6 +40,8 @@ MAX_CONTENT_BYTES = 1_048_576
 MAX_ICON_CHARS = 64
 MAX_WORKSPACE_NAME_CHARS = 120
 MAX_COVER_CHARS = 2048
+# A workspace's colour: the names of the text colours (docs/CONTRACT.md §3).
+WORKSPACE_COLORS = ("gray", "brown", "orange", "yellow", "green", "blue", "purple", "pink", "red")
 # A cover is a built-in "preset:<name>", an uploaded "nsfile://<id>" or an http(s) image URL,
 # optionally followed by "#y=<0-100>" (vertical position of the picture, 50 = centred).
 COVER_PREFIXES = ("preset:", "nsfile://", "https://", "http://")
@@ -77,6 +82,22 @@ PageSource = Literal["app", "mcp", "ai", "api"]
 
 def _advisory_lock_key(user_id: uuid.UUID) -> int:
     return int.from_bytes(user_id.bytes[:8], "big", signed=True)
+
+
+async def lock_user(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """One writer at a time per person, until the transaction ends."""
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"), {"key": _advisory_lock_key(user_id)}
+    )
+
+
+def same_app(name: str) -> tuple[ColumnElement[bool], ...]:
+    """Matches this app's live collection, the way the unique index compares names."""
+    return (
+        Workspace.kind == "app",
+        Workspace.purged.is_(False),
+        func.lower(func.btrim(Workspace.app_name)) == func.lower(func.btrim(name)),
+    )
 
 
 async def _next_seq(session: AsyncSession) -> int:
@@ -135,6 +156,7 @@ def _create_revision(
     *,
     page: Page,
     device_id: uuid.UUID | None,
+    key: KeyRef | None = None,
     source: PageSource,
     now: datetime,
 ) -> None:
@@ -158,6 +180,8 @@ def _create_revision(
             purged=page.purged,
             seq=page.seq,
             device_id=device_id,
+            token_id=key.id if key else None,
+            app_name=key.app_name if key else None,
             source=source,
             created_at=now,
         )
@@ -189,6 +213,8 @@ def _is_identical_to_workspace(change: SyncWorkspaceChangeIn, existing: Workspac
     return (
         existing.name == change.name
         and existing.icon == change.icon
+        and existing.color == change.color
+        and existing.cover == change.cover
         and existing.sort_order == change.sort_order
         and normalize_utc_ms(existing.created_at) == normalize_utc_ms(change.created_at)
         and normalize_utc_ms(existing.updated_at) == normalize_utc_ms(change.updated_at)
@@ -196,7 +222,7 @@ def _is_identical_to_workspace(change: SyncWorkspaceChangeIn, existing: Workspac
     )
 
 
-async def _resolve_effective_workspace(
+async def resolve_effective_workspace(
     session: AsyncSession,
     *,
     user_id: uuid.UUID,
@@ -252,11 +278,9 @@ async def _apply_workspace_change_in_tx(
     change: SyncWorkspaceChangeIn,
     source: PageSource,
     device_id: uuid.UUID | None,
+    key: KeyRef | None = None,
 ) -> SyncWorkspaceResultOut:
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:key)"),
-        {"key": _advisory_lock_key(user_id)},
-    )
+    await lock_user(session, user_id)
 
     clean_name = change.name.strip()
     if not change.purged and not clean_name:
@@ -284,9 +308,30 @@ async def _apply_workspace_change_in_tx(
     if existing is not None and existing.user_id != user_id:
         return SyncWorkspaceResultOut(id=change.id, status="rejected", error="not_found")
 
+    # Apps from before 0.9.0 send no `color` or `cover`: their edits keep what the server has.
+    looks = {
+        field: (
+            (getattr(change, field) or None)
+            if field in change.model_fields_set
+            else getattr(existing, field, None)
+        )
+        for field in ("color", "cover")
+    }
+    if looks["color"] is not None and looks["color"] not in WORKSPACE_COLORS:
+        return SyncWorkspaceResultOut(
+            id=change.id,
+            status="rejected",
+            error=f"invalid_request: color must be one of {', '.join(WORKSPACE_COLORS)}",
+        )
+    cover_err = cover_error(looks["cover"])
+    if cover_err is not None:
+        return SyncWorkspaceResultOut(id=change.id, status="rejected", error=cover_err)
+
     now = now_utc_ms()
     normalized_name = "" if change.purged else clean_name
     normalized_icon = None if change.purged else (change.icon or None)
+    if change.purged:
+        looks = {"color": None, "cover": None}
 
     if existing is not None and existing.purged:
         if change.purged:
@@ -322,11 +367,26 @@ async def _apply_workspace_change_in_tx(
             p.rev += 1
             p.seq = await _next_seq(session)
             await session.flush()
-            _create_revision(session, page=p, device_id=device_id, source=source, now=now)
+            _create_revision(session, page=p, device_id=device_id, key=key, source=source, now=now)
 
     if existing is None:
         if change.base_rev != 0:
             return SyncWorkspaceResultOut(id=change.id, status="rejected", error="not_found")
+        # Only here can a client say that this is an app's collection; later pushes never change it.
+        app_name = clean_app_name(change.app_name) if change.kind == "app" else None
+        if change.kind == "app" and (app_name is None or len(app_name) > MAX_APP_NAME_CHARS):
+            return SyncWorkspaceResultOut(
+                id=change.id,
+                status="rejected",
+                error=f"invalid_request: a collection needs an app_name of 1-{MAX_APP_NAME_CHARS} characters",
+            )
+        if app_name is not None and not change.purged:
+            taken = await session.scalar(
+                select(Workspace.id).where(Workspace.user_id == user_id, *same_app(app_name))
+            )
+            if taken is not None:
+                # The app has its collection already. Keep this one, with its pages, as an own workspace.
+                app_name = None
         seq = await _next_seq(session)
         ws = Workspace(
             id=change.id,
@@ -339,6 +399,9 @@ async def _apply_workspace_change_in_tx(
             purged=change.purged,
             rev=1,
             seq=seq,
+            kind="own" if app_name is None else "app",
+            app_name=app_name,
+            **looks,
         )
         session.add(ws)
         await session.flush()
@@ -351,7 +414,7 @@ async def _apply_workspace_change_in_tx(
         )
 
     if _is_identical_to_workspace(
-        change.model_copy(update={"name": normalized_name, "icon": normalized_icon}),
+        change.model_copy(update={"name": normalized_name, "icon": normalized_icon, **looks}),
         existing,
     ):
         return SyncWorkspaceResultOut(
@@ -371,6 +434,8 @@ async def _apply_workspace_change_in_tx(
     if effective_base_rev == existing.rev:
         existing.name = normalized_name
         existing.icon = normalized_icon
+        existing.color = looks["color"]
+        existing.cover = looks["cover"]
         existing.sort_order = change.sort_order
         existing.updated_at = now if change.purged else change.updated_at
         existing.purged = change.purged
@@ -389,6 +454,8 @@ async def _apply_workspace_change_in_tx(
     if change.purged:
         existing.name = ""
         existing.icon = None
+        existing.color = None
+        existing.cover = None
         existing.purged = True
         existing.updated_at = now
         existing.rev += 1
@@ -398,6 +465,8 @@ async def _apply_workspace_change_in_tx(
     elif normalize_utc_ms(change.updated_at) > normalize_utc_ms(existing.updated_at):
         existing.name = normalized_name
         existing.icon = normalized_icon
+        existing.color = looks["color"]
+        existing.cover = looks["cover"]
         existing.sort_order = change.sort_order
         existing.updated_at = change.updated_at
         existing.rev += 1
@@ -418,6 +487,7 @@ async def apply_workspace_change(
     change: SyncWorkspaceChangeIn,
     source: PageSource = "app",
     device_id: uuid.UUID | None = None,
+    key: KeyRef | None = None,
 ) -> SyncWorkspaceResultOut:
     """Single transactional entry point for all workspace writes (sync push & MCP)."""
     if session.in_transaction():
@@ -428,6 +498,7 @@ async def apply_workspace_change(
                 change=change,
                 source=source,
                 device_id=device_id,
+                key=key,
             )
 
     async with session.begin():
@@ -437,7 +508,73 @@ async def apply_workspace_change(
             change=change,
             source=source,
             device_id=device_id,
+            key=key,
         )
+
+
+async def next_workspace_order(session: AsyncSession, user_id: uuid.UUID) -> float:
+    last = await session.scalar(
+        select(func.max(Workspace.sort_order)).where(
+            Workspace.user_id == user_id, Workspace.purged.is_(False)
+        )
+    )
+    return 1024.0 if last is None else float(last) + 1024.0
+
+
+async def app_collection(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    app_name: str,
+    source: PageSource,
+    key: KeyRef | None = None,
+) -> Workspace:
+    """The app's collection, made now if it isn't there. Call it inside the transaction that writes
+    the page: the lock makes two agents at the same moment end up with one, and lets a collection
+    that is being deleted finish first, so it never catches a page."""
+    await lock_user(session, user_id)
+    find = select(Workspace).where(Workspace.user_id == user_id, *same_app(app_name))
+    found = await session.scalar(find)
+    if found is not None:
+        return found
+    now = now_utc_ms()
+    result = await apply_workspace_change(
+        session,
+        user_id=user_id,
+        change=SyncWorkspaceChangeIn(
+            id=uuid.uuid4(),
+            base_rev=0,
+            name=app_name,
+            sort_order=await next_workspace_order(session, user_id),
+            created_at=now,
+            updated_at=now,
+            kind="app",
+            app_name=app_name,
+        ),
+        source=source,
+        key=key,
+    )
+    made = await session.scalar(find)
+    if made is None:
+        raise AppError(400, "invalid_request", result.error or "The collection could not be made.")
+    return made
+
+
+async def next_page_order(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    parent_id: uuid.UUID | None,
+    workspace_id: uuid.UUID | None = None,
+) -> float:
+    """sort_order for a page at the end of its parent, workspace or Personal."""
+    conditions = [Page.user_id == user_id, Page.purged.is_(False)]
+    if parent_id is not None:
+        conditions.append(Page.parent_id == parent_id)
+    else:
+        conditions += [Page.parent_id.is_(None), Page.workspace_id.is_not_distinct_from(workspace_id)]
+    last = await session.scalar(select(func.max(Page.sort_order)).where(*conditions))
+    return 1024.0 if last is None else float(last) + 1024.0
 
 
 async def _validate_parent_and_no_cycle(
@@ -483,6 +620,7 @@ async def _purge_page_and_descendants(
     page: Page,
     deleted_at_hint: datetime | None,
     device_id: uuid.UUID | None,
+    key: KeyRef | None = None,
     source: PageSource,
     now: datetime,
 ) -> None:
@@ -522,7 +660,7 @@ async def _purge_page_and_descendants(
     page.seq = await _next_seq(session)
 
     await session.flush()
-    _create_revision(session, page=page, device_id=device_id, source=source, now=now)
+    _create_revision(session, page=page, device_id=device_id, key=key, source=source, now=now)
     await session.execute(delete(PageChunk).where(PageChunk.page_id == page.id))
     await _enqueue_index(session, page_id=page.id, user_id=page.user_id, now=now)
 
@@ -553,7 +691,7 @@ async def _purge_page_and_descendants(
             desc.rev += 1
             desc.seq = await _next_seq(session)
             _create_revision(
-                session, page=desc, device_id=device_id, source=source, now=now
+                session, page=desc, device_id=device_id, key=key, source=source, now=now
             )
             await _enqueue_index(
                 session, page_id=desc.id, user_id=desc.user_id, now=now
@@ -608,11 +746,9 @@ async def _apply_change_in_tx(
     change: SyncChangeIn,
     source: PageSource,
     device_id: uuid.UUID | None,
+    key: KeyRef | None = None,
 ) -> SyncChangeResultOut:
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(:key)"),
-        {"key": _advisory_lock_key(user_id)},
-    )
+    await lock_user(session, user_id)
 
     if len(change.title) > MAX_TITLE_CHARS:
         return SyncChangeResultOut(
@@ -648,6 +784,7 @@ async def _apply_change_in_tx(
         )
     elif change.cover == "":
         change = change.model_copy(update={"cover": None})
+    names_workspace = "workspace_id" in change.model_fields_set
     # Apps from before workspaces existed send no `workspace_id` key: keep the server's value.
     if "workspace_id" not in change.model_fields_set:
         change = change.model_copy(
@@ -691,12 +828,18 @@ async def _apply_change_in_tx(
                 return SyncChangeResultOut(
                     id=change.id, status="rejected", error=parent_err
                 )
-            effective_ws = await _resolve_effective_workspace(
+            effective_ws = await resolve_effective_workspace(
                 session,
                 user_id=user_id,
                 parent_id=change.parent_id,
                 candidate_workspace_id=change.workspace_id,
             )
+            if not names_workspace and change.parent_id is None and key and key.app_name:
+                # A script with an app's key that names no place writes into that app's collection.
+                home = await app_collection(
+                    session, user_id=user_id, app_name=key.app_name, source=source, key=key
+                )
+                effective_ws = home.id
 
         seq = await _next_seq(session)
         page = Page(
@@ -720,7 +863,7 @@ async def _apply_change_in_tx(
         session.add(page)
         await session.flush()
         _create_revision(
-            session, page=page, device_id=device_id, source=source, now=now
+            session, page=page, device_id=device_id, key=key, source=source, now=now
         )
         await _enqueue_index(session, page_id=page.id, user_id=user_id, now=now)
         await session.flush()
@@ -757,6 +900,7 @@ async def _apply_change_in_tx(
                 page=existing,
                 deleted_at_hint=change.deleted_at,
                 device_id=device_id,
+                key=key,
                 source=source,
                 now=now,
             )
@@ -778,7 +922,7 @@ async def _apply_change_in_tx(
                 id=change.id, status="rejected", error=parent_err
             )
 
-        effective_ws = await _resolve_effective_workspace(
+        effective_ws = await resolve_effective_workspace(
             session,
             user_id=user_id,
             parent_id=change.parent_id,
@@ -803,7 +947,7 @@ async def _apply_change_in_tx(
 
         await session.flush()
         _create_revision(
-            session, page=existing, device_id=device_id, source=source, now=now
+            session, page=existing, device_id=device_id, key=key, source=source, now=now
         )
         await _enqueue_index(session, page_id=existing.id, user_id=user_id, now=now)
         if (
@@ -880,6 +1024,7 @@ async def _apply_change_in_tx(
             page=existing,
             deleted_at_hint=change.deleted_at,
             device_id=device_id,
+            key=key,
             source=source,
             now=now,
         )
@@ -901,7 +1046,7 @@ async def _apply_change_in_tx(
             id=change.id, status="rejected", error=parent_err
         )
 
-    merged_ws = await _resolve_effective_workspace(
+    merged_ws = await resolve_effective_workspace(
         session,
         user_id=user_id,
         parent_id=merged_fields.parent_id,
@@ -948,7 +1093,7 @@ async def _apply_change_in_tx(
 
         await session.flush()
         _create_revision(
-            session, page=existing, device_id=device_id, source=source, now=now
+            session, page=existing, device_id=device_id, key=key, source=source, now=now
         )
         await _enqueue_index(session, page_id=existing.id, user_id=user_id, now=now)
         if (
@@ -985,7 +1130,7 @@ async def _apply_change_in_tx(
         existing.seq = await _next_seq(session)
         await session.flush()
         _create_revision(
-            session, page=existing, device_id=device_id, source=source, now=now
+            session, page=existing, device_id=device_id, key=key, source=source, now=now
         )
         await _enqueue_index(session, page_id=existing.id, user_id=user_id, now=now)
         if (
@@ -1026,7 +1171,7 @@ async def _apply_change_in_tx(
     session.add(conflict_copy)
     await session.flush()
     _create_revision(
-        session, page=conflict_copy, device_id=device_id, source=source, now=now
+        session, page=conflict_copy, device_id=device_id, key=key, source=source, now=now
     )
     await _enqueue_index(session, page_id=conflict_copy.id, user_id=user_id, now=now)
     await session.flush()
@@ -1046,6 +1191,7 @@ async def apply_change(
     change: SyncChangeIn,
     source: PageSource = "app",
     device_id: uuid.UUID | None = None,
+    key: KeyRef | None = None,
 ) -> SyncChangeResultOut:
     """Single transactional entry point for all page writes (sync push & future MCP)."""
     if session.in_transaction():
@@ -1056,6 +1202,7 @@ async def apply_change(
                 change=change,
                 source=source,
                 device_id=device_id,
+                key=key,
             )
 
     async with session.begin():
@@ -1065,6 +1212,7 @@ async def apply_change(
             change=change,
             source=source,
             device_id=device_id,
+            key=key,
         )
 
 
@@ -1132,6 +1280,7 @@ async def push_changes(
     device_id: uuid.UUID,
     changes: list[SyncChangeIn],
     workspaces: list[SyncWorkspaceChangeIn] | None = None,
+    key: KeyRef | None = None,
 ) -> SyncPushResponse:
     ws_list = list(workspaces or [])
     ws_results: list[SyncWorkspaceResultOut] = []
@@ -1148,6 +1297,7 @@ async def push_changes(
                     change=ws_change,
                     source="app",
                     device_id=device_id,
+                    key=key,
                 )
             )
 
@@ -1158,6 +1308,7 @@ async def push_changes(
                 change=changes[idx],
                 source="app",
                 device_id=device_id,
+                key=key,
             )
 
         max_page_seq = await session.scalar(
@@ -1321,16 +1472,7 @@ async def list_workspaces(
     }
     return [
         WorkspaceSummaryOut(
-            id=ws.id,
-            name=ws.name,
-            icon=ws.icon,
-            sort_order=ws.sort_order,
-            created_at=ws.created_at,
-            updated_at=ws.updated_at,
-            purged=ws.purged,
-            rev=ws.rev,
-            seq=ws.seq,
-            page_count=counts.get(ws.id, 0),
+            **WorkspaceOut.model_validate(ws).model_dump(), page_count=counts.get(ws.id, 0)
         )
         for ws in ws_rows
     ]
@@ -1449,6 +1591,7 @@ async def list_revisions(
                 PageRevision.title,
                 PageRevision.icon,
                 PageRevision.source,
+                PageRevision.app_name,
                 PageRevision.created_at,
                 func.char_length(PageRevision.content).label("chars"),
                 func.md5(PageRevision.content).label("digest"),
@@ -1473,6 +1616,7 @@ async def list_revisions(
                 title=r.title,
                 icon=r.icon,
                 source=r.source,
+                app_name=r.app_name,
                 created_at=r.created_at,
                 chars=r.chars,
             )
@@ -1504,6 +1648,7 @@ async def get_revision(
         title=r.title,
         icon=r.icon,
         source=r.source,
+        app_name=r.app_name,
         created_at=r.created_at,
         chars=len(r.content),
         content=r.content,

@@ -15,6 +15,7 @@ from sqlalchemy import (
     Sequence,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -96,6 +97,8 @@ class ApiToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # The app that writes with this key; its new pages go into that app's collection.
+    app_name: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class WebSession(Base):
@@ -155,9 +158,18 @@ class LoginRateLimit(Base):
 
 
 class Workspace(Base):
+    """A named group of pages. Kind `app` is a collection: the place where one app's pages go."""
+
     __tablename__ = "workspaces"
     __table_args__ = (
         Index("ix_workspaces_user_seq", "user_id", "seq"),
+        Index(
+            "uq_workspaces_user_app",
+            "user_id",
+            text("lower(btrim(app_name))"),
+            unique=True,
+            postgresql_where=text("kind = 'app' AND purged IS FALSE"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
@@ -174,6 +186,10 @@ class Workspace(Base):
     purged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     rev: Mapped[int] = mapped_column(Integer, nullable=False)
     seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False, default="own", server_default="own")
+    app_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Page(Base):
@@ -261,6 +277,9 @@ class PageRevision(Base):
     )
     source: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # The API key that wrote this revision and its app at that moment. Null before 0.9.0 and for people.
+    token_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    app_name: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PageChunk(Base):
