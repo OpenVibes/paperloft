@@ -55,8 +55,9 @@ made with an earlier version.
 - **Workspaces.** Give work, home or a project its own set of pages; everything else stays in
   Personal. Pages nest inside pages, with icons, favorites and Cmd+K to jump anywhere.
 - **Collections.** Say which app an AI key is for, and the pages it writes gather in that app's own
-  collection instead of piling up in Personal. In the browser a workspace or collection opens as a page,
-  with its notes as cards or a list. Nothing you already have moves unless you move it.
+  collection instead of piling up in Personal. Any workspace or collection opens as a page of its own, with
+  a cover, search, and its notes as cards or a list. Tidy up offers to move older pages, with Undo; nothing
+  moves by itself.
 - **Undo and page history.** Cmd+Z on the Mac and the arrows on Android take back typing, ticks, table
   edits and covers; moves and deletions can be undone too. Page History shows a page after each synced
   change, by you or an agent, and restores any version.
