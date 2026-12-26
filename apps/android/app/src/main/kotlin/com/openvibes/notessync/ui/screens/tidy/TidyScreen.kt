@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,6 +103,7 @@ fun TidyScreen(state: TidyUiState, onMove: (pageIds: List<String>, name: String)
 private fun Group(group: TidyGroup, state: TidyUiState, onMove: (List<String>, String) -> Unit) {
     var ticked by remember(group.pages) { mutableStateOf<Set<String>>(emptySet()) }
     var name by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     val target = if (group.isCertain) group.appName.orEmpty() else name.trim()
     Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -122,7 +124,10 @@ private fun Group(group: TidyGroup, state: TidyUiState, onMove: (List<String>, S
                 NameField(name, { name = it }, "App or collection", state.names, Modifier.padding(top = 8.dp))
             }
             Button(
-                onClick = { onMove(group.pages.map { it.id }.filter { it in ticked }, target) },
+                onClick = {
+                    focus.clearFocus()                                        // puts the keyboard away
+                    onMove(group.pages.map { it.id }.filter { it in ticked }, target)
+                },
                 enabled = ticked.isNotEmpty() && target.isNotEmpty() && !state.moving,
                 modifier = Modifier.padding(top = 12.dp).align(Alignment.End),
             ) {

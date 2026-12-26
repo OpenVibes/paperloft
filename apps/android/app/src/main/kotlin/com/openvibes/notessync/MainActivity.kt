@@ -9,6 +9,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
@@ -324,8 +325,8 @@ private fun WorkspaceShell(
             scope.launch { drawerState.close() }
         }
     }
-        // Above the round button on Home.
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (currentRoute == "home") 84.dp else 8.dp))
+        // Above the round button on Home, and above the keyboard: a line behind it has an Undo nobody can see.
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = if (currentRoute == "home") 84.dp else 8.dp))
     }
 }
 
