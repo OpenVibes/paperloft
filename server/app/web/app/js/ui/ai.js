@@ -173,7 +173,7 @@ export function historyDialog(app, id) {
       } catch (e) { view.replaceChildren(h('p.quiet', e.message)); }
     };
     get(`/pages/${id}/revisions?limit=200`).then(({ revisions }) => {
-      list.replaceChildren(...revisions.map((r) => { const b = h('button', { onclick: () => pick(r, b) }, h('b', ago(r.created_at)), h('small', SOURCE[r.source] ?? r.source), h('small', `${r.chars.toLocaleString()} characters`)); return b; }));
+      list.replaceChildren(...revisions.map((r) => { const b = h('button', { onclick: () => pick(r, b) }, h('b', ago(r.created_at)), h('small', r.app_name ? `By ${r.app_name}` : SOURCE[r.source] ?? r.source), h('small', `${r.chars.toLocaleString()} characters`)); return b; }));
       if (revisions.length) list.firstChild.click(); else list.replaceChildren(h('p.quiet', 'No versions yet.'));
     }, (e) => list.replaceChildren(h('p.quiet', e.status === 404 ? 'This page has not reached the server yet.' : e.message)));
     return h('div.revs-split', list, view);

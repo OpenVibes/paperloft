@@ -2,6 +2,7 @@
 import { h, icon, pageIcon, keys } from './dom.js';
 import { get } from '../api.js';
 import { titleOf } from '../store.js';
+import { isCollection, nameOf } from './spacemenu.js';
 import { plainText } from '../core/inline.js';
 
 export function openPalette(app) {
@@ -21,7 +22,7 @@ export function openPalette(app) {
     rows = next;
     at = Math.min(at, Math.max(0, rows.length - 1));
     list.replaceChildren(...rows.map((r, i) => h('button.result', { role: 'option', tabIndex: -1, 'aria-selected': String(i === at), onpointermove: () => mark(i), onclick: (e) => run(r, e) },
-      r.page ? pageIcon(r.page) : h('span.pi', icon(r.icon, 16)), h('span.rt', h('span.name', r.title), r.where ? h('small', r.where) : null, r.snippet ? h('span.snip', r.snippet) : null))));
+      r.page ? pageIcon(r.page) : h('span.pi', r.emoji || icon(r.icon, 16)), h('span.rt', h('span.name', r.title), r.where ? h('small', r.where) : null, r.snippet ? h('span.snip', r.snippet) : null))));
     if (!rows.length) list.append(h('p.quiet', 'Nothing found.'));
   };
   const mark = (i) => { at = i; [...list.children].forEach((c, n) => c.setAttribute?.('aria-selected', String(n === i))); };
@@ -32,9 +33,10 @@ export function openPalette(app) {
     if (!s) return [...live.slice(0, 8).map((page) => ({ page, title: titleOf(page), where: app.pathOf(page) })), { icon: 'plus', title: 'New page', go: () => app.newPage() }];
     const rank = (p) => { const t = titleOf(p).toLowerCase(); return t === s ? 0 : t.startsWith(s) ? 1 : t.split(/\s+/).some((w) => w.startsWith(s)) ? 2 : t.includes(s) ? 3 : 9; };
     const titles = live.map((p) => [rank(p), p]).filter((x) => x[0] < 9).sort((a, b) => a[0] - b[0]).slice(0, 8).map(([, page]) => ({ page, title: titleOf(page), where: app.pathOf(page) }));
+    const spaces = [...tree.spaces.values()].filter((w) => nameOf(w).toLowerCase().includes(s)).slice(0, 4).map((w) => ({ icon: 'space', emoji: w.icon, title: nameOf(w), where: isCollection(w) ? 'Collection' : 'Workspace', go: () => app.openSpace(w.id) }));
     const seen = new Set(titles.map((r) => r.page.id));
     const inside = live.filter((p) => !seen.has(p.id) && p.content.toLowerCase().includes(s)).slice(0, 12).map((page) => ({ page, title: titleOf(page), where: app.pathOf(page), snippet: excerpt(page.content, s) }));
-    return [...titles, ...inside];
+    return [...titles, ...spaces, ...inside];
   };
   const extras = (q) => [{ icon: 'ask', title: `Ask AI: “${q}”`, go: () => app.ask(q) }, { icon: 'plus', title: `New page “${q}”`, go: () => app.newPage({ title: q }) }];
 
@@ -51,7 +53,7 @@ export function openPalette(app) {
         const res = await get(`/search?q=${encodeURIComponent(q)}&limit=20`);
         if (mine !== turn) return;
         const keep = local(q);
-        const seen = new Set(keep.map((r) => r.page.id));
+        const seen = new Set(keep.map((r) => r.page?.id));
         const more = res.results.filter((r) => !seen.has(r.page_id) && tree.isLive(r.page_id)).map((r) => ({ page: tree.get(r.page_id), title: r.title || 'Untitled', where: r.heading_path.join(' › ') || app.pathOf(tree.get(r.page_id)), snippet: marked(r.snippet) }));
         const chosen = rows[at];
         draw([...keep, ...more, ...extras(q)]);

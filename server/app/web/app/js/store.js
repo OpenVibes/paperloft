@@ -14,13 +14,15 @@ export class Store extends EventTarget {
     s.pages = new Map();
     s.spaces = new Map();
     s.meta = { cursor: 0, device: uuid(), lastSync: null };
+    s.madeBy = {}; // page id -> who made it, as the server last said
     s.waiting = { pages: new Set(), spaces: new Set(), meta: false };
     try {
       s.db = await openDb(`paperloft-${userId}`);
       const tx = s.db.transaction(['pages', 'spaces', 'meta']);
-      const [pages, spaces, meta] = await Promise.all([
-        req(tx.objectStore('pages').getAll()), req(tx.objectStore('spaces').getAll()), req(tx.objectStore('meta').get('state')),
+      const [pages, spaces, meta, madeBy] = await Promise.all([
+        req(tx.objectStore('pages').getAll()), req(tx.objectStore('spaces').getAll()), req(tx.objectStore('meta').get('state')), req(tx.objectStore('meta').get('made-by')),
       ]);
+      Object.assign(s.madeBy, madeBy);
       for (const p of pages) s.pages.set(p.id, p);
       for (const w of spaces) s.spaces.set(w.id, w);
       if (meta) Object.assign(s.meta, meta); else s.waiting.meta = true;
@@ -101,9 +103,9 @@ export class Store extends EventTarget {
     this.#changed({ ids, structure: true, local: true });
   }
 
-  createSpace(name, icon = null) {
+  createSpace(name, icon = null, more = {}) {
     const t = now();
-    const w = { id: uuid(), name, icon, sort_order: orderBetween(this.tree.workspaces.at(-1), null), created_at: t, updated_at: t, purged: false, rev: 0, seq: 0, base_rev: 0, dirty: true, local_version: 1 };
+    const w = { kind: 'own', app_name: null, color: null, cover: null, sort_order: orderBetween([...this.tree.spaces.values()].at(-1), null), ...more, id: uuid(), name, icon, created_at: t, updated_at: t, purged: false, rev: 0, seq: 0, base_rev: 0, dirty: true, local_version: 1 };
     this.#put('spaces', w);
     this.#changed({ ids: [], structure: true, local: true });
     return w;
@@ -115,12 +117,41 @@ export class Store extends EventTarget {
     this.#changed({ ids: [], structure: true, local: true });
   }
 
-  /** Removes a workspace; its pages move to Personal. Returns what is needed to undo it. */
-  removeSpace(id) {
+  /** Removes a workspace or collection. Its pages move to Personal, or with `trash` into the Trash.
+   * Returns what `restoreSpace` needs to undo it. */
+  removeSpace(id, { trash = false } = {}) {
+    const space = this.spaces.get(id);
     const inside = [...this.pages.values()].filter((p) => p.workspace_id === id).map((p) => p.id);
-    for (const p of inside) this.edit(p, { workspace_id: null }, { quiet: true });
-    this.editSpace(id, { purged: true });
-    return inside;
+    const trashed = trash ? this.tree.roots(id).map((p) => p.id) : [];
+    const at = now();
+    this.#together(() => {
+      for (const p of inside) this.edit(p, { workspace_id: null, ...(trashed.includes(p) ? { deleted_at: at } : {}) }, { quiet: true });
+      this.editSpace(id, { purged: true });
+    });
+    return { space, inside, trashed, at };
+  }
+
+  /** Undoes `removeSpace`. A deleted id never comes back, so this makes a new workspace, or uses the
+   * collection the app has made since. Pages that went elsewhere meanwhile stay there. */
+  restoreSpace({ space, inside, trashed, at }) {
+    const { name, icon, kind, app_name, color, cover, sort_order } = space;
+    const { spaces } = this.tree;
+    const there = kind === 'app' ? this.tree.collectionOf(app_name) : null;
+    return this.#together(() => {
+      const w = there ?? this.createSpace(name, icon, { kind: kind ?? 'own', app_name: app_name ?? null, color: color ?? null, cover: cover ?? null, sort_order });
+      for (const id of inside) {
+        const p = this.pages.get(id);
+        if (!p || p.purged || spaces.has(p.workspace_id)) continue;
+        this.edit(id, { workspace_id: w.id, ...(trashed.includes(id) && p.deleted_at === at ? { deleted_at: null } : {}) }, { quiet: true });
+      }
+      return w.id;
+    });
+  }
+
+  /** Remembers who made pages, so the list says it offline too. */
+  setMadeBy(found) {
+    Object.assign(this.madeBy, found);
+    if (this.db) this.db.transaction('meta', 'readwrite').objectStore('meta').put({ ...this.madeBy }, 'made-by');
   }
 
   // --- sync ----------------------------------------------------------------------------------
@@ -176,7 +207,18 @@ export class Store extends EventTarget {
   #put(kind, r) { this[kind].set(r.id, r); this.waiting[kind].add(r.id); this.cachedTree = null; }
   #drop(kind, id) { this[kind].delete(id); this.waiting[kind].add(id); this.cachedTree = null; }
 
+  /** Many edits, one `change`: everything on screen is drawn once. */
+  #together(fn) {
+    this.batch = [];
+    try { return fn(); } finally {
+      const ids = this.batch;
+      this.batch = null;
+      this.#changed({ ids, structure: true, local: true });
+    }
+  }
+
   #changed(detail) {
+    if (this.batch) { this.batch.push(...detail.ids); return; }
     this.#saveSoon();
     this.dispatchEvent(new CustomEvent('change', { detail }));
   }

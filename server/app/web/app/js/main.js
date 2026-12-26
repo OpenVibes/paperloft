@@ -6,14 +6,16 @@ import { History } from './history.js';
 import { h, icon, iconButton, menu, mod, keys, toast, confirmBox, copyText, pageIcon, ago, closePopover, popoverOpen } from './ui/dom.js';
 import { signIn, signInAgain } from './ui/auth.js';
 import { PageView, pageMenu } from './ui/pageview.js';
+import { SpaceView } from './ui/spaceview.js';
+import { isCollection, nameOf, spaceMenu } from './ui/spacemenu.js';
+import { pageCard } from './ui/cards.js';
 import { Index } from './ui/index.js';
 import { openPalette } from './ui/palette.js';
 import { Ask, Panel, historyDialog, transformDialog } from './ui/ai.js';
 import { settingsView, initial } from './ui/settings.js';
 import { pagePicker } from './ui/pickers.js';
 import { select, selectionIn } from './ui/richtext.js';
-import { parseCover } from './core/cover.js';
-import { pageIdFromUrl, plainText } from './core/inline.js';
+import { pageIdFromUrl } from './core/inline.js';
 import { fileId } from './core/files.js';
 import { withoutWidths } from './core/table.js';
 
@@ -24,7 +26,7 @@ class App {
   constructor(user, store) {
     this.user = user;
     this.store = store;
-    this.view = { name: null, page: null, pageView: new PageView(this), flush: () => this.view.pageView.editor.flush() };
+    this.view = { name: null, page: null, space: null, pageView: new PageView(this), spaceView: new SpaceView(this), flush: () => this.view.pageView.editor.flush() };
     this.sync = new Sync(store, () => this.view.flush());
     this.history = new History(store);
     this.scrolls = new Map();
@@ -120,28 +122,34 @@ class App {
   go(hash) { if (location.hash !== hash) history.pushState(null, '', hash); this.route(); }
   home() { this.go('#/'); }
   open(id) { if (this.view.page !== id) this.go(`#/p/${id}`); }
+  openSpace(id) { if (this.view.space !== id) this.go(`#/w/${id}`); }
 
   route() {
     const [, name = '', arg] = location.hash.split('/');
     const page = name === 'p' ? this.store.page(arg) : null;
-    if (name === 'p' && !page) {
+    const space = name === 'w' ? this.store.tree.spaces.get(arg) : null;
+    if ((name === 'p' && !page) || (name === 'w' && !space)) {
       if (this.sync.state === 'syncing' && !this.waited) { this.waited = true; this.content.replaceChildren(h('p.quiet.center', 'Opening…')); this.sync.run().then(() => { this.route(); this.waited = false; }); return; }
       this.#leave();
       this.view.name = 'missing';
-      this.content.replaceChildren(h('div.nothing', h('h1', 'That page isn’t here'), h('p', 'It may have been deleted for good, or it belongs to another account.'), h('a.btn', { href: '#/' }, 'All notes')));
+      this.content.replaceChildren(h('div.nothing', h('h1', name === 'p' ? 'That page isn’t here' : 'That workspace isn’t here'), h('p', name === 'p' ? 'It may have been deleted for good, or it belongs to another account.' : 'It may have been deleted; then its pages are in Personal or in the Trash.'), h('a.btn', { href: '#/' }, 'All notes')));
       this.bar.replaceChildren();
       return;
     }
-    const key = page ? `p:${arg}` : name || 'home';
+    const key = page ? `p:${arg}` : space ? `w:${arg}` : name || 'home';
     if (this.view.key === key && name !== 'settings') return;
     this.#leave();
-    Object.assign(this.view, { key, name: page ? 'page' : name || 'home', page: page ? arg : null });
-    document.title = page ? titleOf(page) : { ask: 'Ask', trash: 'Trash', settings: 'Settings' }[name] ?? 'Paperloft';
-    for (const a of this.nav.children) { if ((page ? 'home' : this.view.name) === a.dataset.name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+    Object.assign(this.view, { key, name: page ? 'page' : space ? 'space' : name || 'home', page: page ? arg : null, space: space ? arg : null });
+    document.title = page ? titleOf(page) : space ? nameOf(space) : { ask: 'Ask', trash: 'Trash', settings: 'Settings' }[name] ?? 'Paperloft';
+    for (const a of this.nav.children) { if ((page || space ? 'home' : this.view.name) === a.dataset.name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     if (page) {
       this.content.replaceChildren(this.view.pageView.el);
       this.view.pageView.show(arg);
       this.index.revealPage(arg);
+    } else if (space) {
+      this.content.replaceChildren(this.view.spaceView.el);
+      this.view.spaceView.show(arg);
+      this.index.draw();
     } else {
       const views = { home: () => this.#home(), ask: () => this.asker.el, trash: () => this.#trash(), settings: () => settingsView(this, arg) };
       this.content.replaceChildren((views[this.view.name] ?? views.home)());
@@ -159,18 +167,26 @@ class App {
     closePopover();
     if (this.view.key) this.scrolls.set(this.view.key, this.scroller.scrollTop);
     if (this.view.page) this.view.pageView.leave();
+    if (this.view.space) this.view.spaceView.leave();
     this.view.page = null;
+    this.view.space = null;
     this.view.key = null;
   }
 
   #pagebar() {
     const id = this.view.page;
-    this.bar.hidden = !id;
-    if (!id) return;
     const { tree } = this.store;
+    const here = tree.spaces.get(this.view.space);
+    this.bar.hidden = !id && !here;
+    if (here) {
+      this.bar.replaceChildren(h('nav.crumbs', { 'aria-label': 'Where you are' }, h('span', isCollection(here) ? 'Collections' : 'Workspaces'), h('i', '/'), h('span.last', here.icon ? `${here.icon} ` : null, nameOf(here))), h('div.row',
+        iconButton('more', `Options for ${nameOf(here)}`, (e) => menu(e.currentTarget, spaceMenu(this, here.id, { anchor: e.currentTarget, rename: () => this.view.spaceView.focusTitle() }), { side: 'end' }))));
+      return;
+    }
+    if (!id) return;
     const p = this.store.page(id);
     const s = tree.spaces.get(tree.spaceOf(id));
-    const crumbs = [h('button', { title: 'Move to another workspace', onclick: (e) => menu(e.currentTarget, pageMenu(this, id).find((m) => m?.label === 'Move to').items) }, s?.icon ? `${s.icon} ` : null, s ? s.name : 'Personal'),
+    const crumbs = [h('button', { title: 'Move to another workspace', onclick: (e) => menu(e.currentTarget, [...(s ? [{ label: `Open ${nameOf(s)}`, icon: 'open', run: () => this.openSpace(s.id) }, '-', { head: 'Move this page to' }] : []), ...pageMenu(this, id).find((m) => m?.label === 'Move to').items]) }, s?.icon ? `${s.icon} ` : null, s ? s.name : 'Personal'),
       ...tree.ancestors(id).map((a) => h('a', { href: `#/p/${a.id}` }, a.icon ? `${a.icon} ` : null, titleOf(a))), h('span.last', p.icon ? `${p.icon} ` : null, titleOf(p))];
     this.bar.replaceChildren(h('nav.crumbs', { 'aria-label': 'Where this page is' }, crumbs.flatMap((c, i) => (i ? [h('i', '/'), c] : [c]))), h('div.row',
       h('span.edited', `Edited ${ago(p.updated_at)}`),
@@ -185,6 +201,10 @@ class App {
     if (this.view.page) {
       this.view.pageView.refresh(detail);
       if (this.view.page && detail.structure) { this.#pagebar(); document.title = titleOf(this.store.page(this.view.page)); }
+    } else if (this.view.space) {
+      if (!detail.structure) return;
+      this.view.spaceView.refresh();
+      if (this.view.space) { this.#pagebar(); document.title = nameOf(this.store.tree.spaces.get(this.view.space)); }
     } else if (detail.structure && ['home', 'trash'].includes(this.view.name)) this.content.replaceChildren(this.view.name === 'home' ? this.#home() : this.#trash());
   }
 
@@ -202,12 +222,7 @@ class App {
       return h('div.nothing', this.sync.state === 'syncing' && !this.store.meta.lastSync ? h('p.quiet', 'Fetching your notes…') : [h('h1', name ? `Welcome, ${name}` : 'Welcome'), h('p', 'Your loft is empty. Write the first page, or sign in on your Mac or phone and your notes will meet here.'), h('button.btn.primary', { onclick: () => this.newPage() }, 'Write a page')]);
     }
     return h('div.home', h('header', h('h1', 'Recent notes'), h('button.btn.only-narrow', { onclick: () => this.newPage() }, icon('plus', 16), 'New page')),
-      h('div.cards', recent.map((p) => {
-        const c = parseCover(p.cover);
-        const text = plainText(p.content.slice(0, 700).split('\n').filter((l) => l.trim() && !/^(\||```|<!--|---|!\[|\[📄)/.test(l)).map((l) => l.replace(/^\s*(#{1,3} |[-*] (\[[ x]\] )?|\d+\. |> ?(\[!\w+\])?)/i, '')).filter(Boolean).slice(0, 4).join('\n'));
-        return h('a.card-page', { href: `#/p/${p.id}` }, c ? h('span.strip', { style: c.src ? { 'background-image': `url("${encodeURI(decodeURI(c.thumb ?? c.src))}")`, 'background-position': `50% ${c.y}%` } : { background: c.css } }) : null,
-          h('span.ct', pageIcon(p), h('b', titleOf(p))), text ? h('span.cx', text) : null, h('small', `${this.pathOf(p)} · ${ago(p.updated_at)}`));
-      })));
+      h('div.cards', recent.map((p) => pageCard(p, `${this.pathOf(p)} · ${ago(p.updated_at)}`))));
   }
 
   #trash() {
@@ -217,7 +232,7 @@ class App {
   }
 
   shortcuts() {
-    const rows = [['Search', keys('mod', 'K')], ['New page', keys('alt', 'N')], ['Undo, redo', `${keys('mod', 'Z')}  ${keys('shift', 'mod', 'Z')}`], ['Index', keys('mod', '\\')], ['Side panel', keys('mod', '.')], ['Insert anything', '/'], ['Link a page', '[['], ['Bold, italic, code', `${keys('mod', 'B')}  ${keys('mod', 'I')}  ${keys('mod', 'E')}`], ['Strikethrough', keys('shift', 'mod', 'X')], ['Highlight', keys('shift', 'mod', 'H')], ['Link the selected text', keys('mod', 'K')], ['Tick a to-do', keys('mod', 'enter')], ['Indent, outdent', `Tab  ${keys('shift', 'Tab')}`], ['Move a block', `${keys('shift', 'mod', '↑')}  ${keys('shift', 'mod', '↓')}`], ['Select the block', 'Esc'], ['Line break', keys('shift', 'enter')]];
+    const rows = [['Search', keys('mod', 'K')], ['New page', keys('alt', 'N')], ['Undo, redo', `${keys('mod', 'Z')}  ${keys('shift', 'mod', 'Z')}`], ['Index', keys('mod', '\\')], ['Side panel', keys('mod', '.')], ['Open a workspace as a page', keys('mod', 'enter')], ['Insert anything', '/'], ['Link a page', '[['], ['Bold, italic, code', `${keys('mod', 'B')}  ${keys('mod', 'I')}  ${keys('mod', 'E')}`], ['Strikethrough', keys('shift', 'mod', 'X')], ['Highlight', keys('shift', 'mod', 'H')], ['Link the selected text', keys('mod', 'K')], ['Tick a to-do', keys('mod', 'enter')], ['Indent, outdent', `Tab  ${keys('shift', 'Tab')}`], ['Move a block', `${keys('shift', 'mod', '↑')}  ${keys('shift', 'mod', '↓')}`], ['Select the block', 'Esc'], ['Line break', keys('shift', 'enter')]];
     import('./ui/dom.js').then(({ dialog }) => dialog('Keyboard shortcuts', () => h('dl.keys', rows.map(([a, b]) => [h('dt', a), h('dd', b.split('  ').map((k) => h('kbd', k)))]))));
   }
 
@@ -231,7 +246,7 @@ class App {
 
   newPage({ space, title = '' } = {}) {
     const { tree } = this.store;
-    const where = space === undefined ? (this.view.page ? tree.spaceOf(this.view.page) : null) : space;
+    const where = space === undefined ? (this.view.page ? tree.spaceOf(this.view.page) : this.view.space) : space;
     const p = this.history.act(() => this.store.create({ space: where, title }));
     this.open(p.id);
     if (title) this.view.pageView.editor.focusStart();

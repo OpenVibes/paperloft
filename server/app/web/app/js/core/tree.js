@@ -6,8 +6,10 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 export class Tree {
   constructor(pages, workspaces) {
     this.pages = new Map(pages.filter((p) => !p.purged).map((p) => [p.id, p]));
-    this.workspaces = workspaces.filter((w) => !w.purged).sort(byOrder);
-    this.spaces = new Map(this.workspaces.map((w) => [w.id, w]));
+    const spaces = workspaces.filter((w) => !w.purged).sort(byOrder);
+    this.spaces = new Map(spaces.map((w) => [w.id, w])); // both kinds, in one order
+    this.workspaces = spaces.filter((w) => w.kind !== 'app');
+    this.collections = spaces.filter((w) => w.kind === 'app');
     this.kids = new Map();
     const top = [];
     for (const p of this.pages.values()) {
@@ -61,6 +63,8 @@ export class Tree {
     return root && this.spaces.has(root.workspace_id) ? root.workspace_id : null;
   }
 
+  /** The collection of an app, compared like the server does: case and outer spaces don't count. */
+  collectionOf(app) { const key = (s) => s.trim().toLowerCase(); return this.collections.find((w) => key(w.app_name) === key(app)); }
   roots(space) { return this.top.filter((p) => (this.spaces.has(p.workspace_id) ? p.workspace_id : null) === space); }
   count(space) { return this.roots(space).reduce((n, r) => n + 1 + this.descendants(r.id).filter((p) => this.live.has(p.id)).length, 0); }
   favorites() { return [...this.pages.values()].filter((p) => p.is_favorite && this.live.has(p.id)).sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })); }

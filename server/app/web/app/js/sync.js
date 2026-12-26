@@ -9,7 +9,10 @@ const BATCH = 100;
 
 const PAGE_FIELDS = ['id', 'base_rev', 'parent_id', 'workspace_id', 'title', 'icon', 'cover', 'content', 'sort_order', 'is_favorite', 'created_at', 'updated_at', 'deleted_at', 'purged'];
 const SPACE_FIELDS = ['id', 'base_rev', 'name', 'icon', 'sort_order', 'created_at', 'updated_at', 'purged'];
+// Since 0.9.0. A workspace kept from before has none of them, and then the server keeps its own.
+const SPACE_EXTRA = ['kind', 'app_name', 'color', 'cover'];
 const pick = (r, fields) => Object.fromEntries(fields.map((f) => [f, r[f] ?? null]));
+const spaceOut = (w) => ({ ...pick(w, SPACE_FIELDS), ...pick(w, SPACE_EXTRA.filter((f) => w[f] !== undefined)) });
 const chunks = (list) => Array.from({ length: Math.ceil(list.length / BATCH) }, (_, i) => list.slice(i * BATCH, (i + 1) * BATCH));
 
 export class Sync extends EventTarget {
@@ -69,7 +72,7 @@ export class Sync extends EventTarget {
   async #push() {
     const device_id = this.store.meta.device;
     for (const batch of chunks(this.store.dirty('spaces'))) {
-      const res = await post('/sync/push', { device_id, changes: [], workspaces: batch.map((w) => pick(w, SPACE_FIELDS)) });
+      const res = await post('/sync/push', { device_id, changes: [], workspaces: batch.map(spaceOut) });
       this.#apply('spaces', batch, res.workspace_results);
     }
     for (const batch of chunks(this.store.dirty('pages'))) await this.#pushPages(device_id, batch);

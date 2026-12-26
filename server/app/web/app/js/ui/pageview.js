@@ -2,15 +2,16 @@
 import { h, icon, pageIcon, mod } from './dom.js';
 import { paint, select, selectionIn, editable, caretRect, enterFrom, onEdgeLine } from './richtext.js';
 import { Editor } from './editor.js';
-import { coverPicker, emojiPicker } from './pickers.js';
-import { coverText, parseCover, suggestedCover } from '../core/cover.js';
+import { emojiPicker } from './pickers.js';
+import { Banner } from './banner.js';
+import { suggestedCover } from '../core/cover.js';
 import { CONFLICT, isConflict, titleOf } from '../store.js';
 
 export class PageView {
   constructor(app) {
     this.app = app;
     this.editor = new Editor(app);
-    this.cover = h('div.cover');
+    this.banner = new Banner((cover) => { const { id } = this; app.history.act(() => app.store.edit(id, { cover })); });
     this.iconBtn = h('button.page-icon', { title: 'Change icon', 'aria-label': 'Page icon', onclick: () => this.pickIcon() });
     this.chips = h('div.chips');
     this.title = h('h1.title', { role: 'textbox', 'aria-label': 'Page title', spellcheck: true, data: { ph: 'Untitled' } });
@@ -25,7 +26,7 @@ export class PageView {
     });
     this.notes = h('div.page-notes');
     this.subs = h('section.subs');
-    this.el = h('article.page', this.cover, h('div.sheet', h('div.head', this.iconBtn, this.chips, this.notes, this.title), this.editor.el, this.subs));
+    this.el = h('article.page', this.banner.el, h('div.sheet', h('div.head', this.iconBtn, this.chips, this.notes, this.title), this.editor.el, this.subs));
   }
 
   get page() { return this.app.store.page(this.id); }
@@ -64,7 +65,7 @@ export class PageView {
       !p.icon && h('button', { onclick: () => this.pickIcon(this.chips) }, icon('smile', 16), 'Add icon'),
       !p.cover && h('button', { onclick: () => this.app.history.act(() => this.app.store.edit(p.id, { cover: suggestedCover() })) }, icon('cover', 16), 'Add cover'),
     ].filter(Boolean));
-    if (this.shownCover !== p.cover || force) { this.shownCover = p.cover; this.#cover(p); }
+    this.el.classList.toggle('has-cover', this.banner.show(p.cover, force));
     this.#notes(p, tree);
     this.#subs();
     this.el.classList.toggle('trashed', !tree.isLive(p.id));
@@ -96,36 +97,6 @@ export class PageView {
   }
 
   pickIcon(anchor = this.iconBtn) { const id = this.id; emojiPicker(anchor, this.page.icon, (e) => this.app.history.act(() => this.app.store.edit(id, { icon: e }))); }
-
-  // --- cover ---------------------------------------------------------------------------------
-
-  setCover(cover) { const { id } = this; this.app.history.act(() => this.app.store.edit(id, { cover })); }
-
-  #cover(p) {
-    const c = parseCover(p.cover);
-    this.el.classList.toggle('has-cover', Boolean(c));
-    if (!c) { this.cover.replaceChildren(); return; }
-    const change = h('button', { onclick: (e) => coverPicker(e.currentTarget, this.page.cover, (v) => this.setCover(v)) }, 'Change cover');
-    if (!c.src) { this.cover.replaceChildren(h('div.fill', { style: { background: c.css } }), h('div.cover-tools', change)); return; }
-    const img = h('img', { src: c.src, alt: '', style: { 'object-position': `50% ${c.y}%` }, draggable: false, onerror: () => img.replaceWith(h('div.fill.broken', icon('image'), 'The cover picture could not be loaded')) });
-    this.cover.replaceChildren(img, h('div.cover-tools', change, c.preset ? null : h('button', { onclick: () => this.#reposition(img, c) }, 'Reposition')));
-  }
-
-  #reposition(img, c) {
-    let y = c.y;
-    const tools = this.cover.querySelector('.cover-tools');
-    const done = (keep) => { this.cover.classList.remove('moving'); img.onpointerdown = null; if (keep) this.setCover(coverText(c.base, y)); this.shownCover = null; this.#draw(false); };
-    this.cover.classList.add('moving');
-    tools.replaceChildren(h('span', 'Drag the picture up or down'), h('button', { onclick: () => done(true) }, 'Save position'), h('button', { onclick: () => done(false) }, 'Cancel'));
-    img.onpointerdown = (e) => {
-      e.preventDefault();
-      img.setPointerCapture(e.pointerId);
-      const from = y;
-      const spare = Math.max(1, (img.naturalHeight * img.clientWidth) / img.naturalWidth - img.clientHeight);
-      img.onpointermove = (m) => { y = Math.max(0, Math.min(100, from - ((m.clientY - e.clientY) / spare) * 100)); img.style.objectPosition = `50% ${y}%`; };
-      img.onpointerup = () => { img.onpointermove = null; };
-    };
-  }
 }
 
 /** Everything you can do to a page, for the page's own menu and the index. */
@@ -135,6 +106,7 @@ export function pageMenu(app, id, { inIndex = false, rename, anchor } = {}) {
   const p = store.page(id);
   const space = tree.spaceOf(id);
   const go = (to) => history.act(() => store.move(id, { space: to }));
+  const place = (w) => ({ label: w.name || 'Untitled', ...(w.icon ? { emoji: w.icon } : { icon: 'space' }), checked: space === w.id && !p.parent_id, run: () => go(w.id) });
   const sibs = tree.siblings(p);
   const i = sibs.findIndex((x) => x.id === id);
   const step = (d) => history.act(() => store.move(id, { parent: p.parent_id && tree.get(p.parent_id) ? p.parent_id : null, space, ...(d < 0 ? { before: sibs[i - 1].id } : { after: sibs[i + 1].id }) }));
@@ -147,7 +119,8 @@ export function pageMenu(app, id, { inIndex = false, rename, anchor } = {}) {
     { label: 'Duplicate', icon: 'copy', run: () => app.open(history.act(() => store.duplicate(id)).id) },
     { label: 'Move to', icon: 'move', items: [
       { label: 'Personal', icon: 'user', checked: !space && !p.parent_id, run: () => go(null) },
-      ...tree.workspaces.map((w) => ({ label: w.name || 'Untitled', ...(w.icon ? { emoji: w.icon } : { icon: 'space' }), checked: space === w.id && !p.parent_id, run: () => go(w.id) })),
+      ...tree.workspaces.map(place),
+      ...(tree.collections.length ? [{ head: 'Collections' }, ...tree.collections.map(place)] : []),
       '-', { label: 'Inside another page…', icon: 'page', run: () => app.moveInto(id) },
     ] },
     inIndex ? { label: 'Move up', icon: 'up', disabled: i <= 0, run: () => step(-1) } : null,

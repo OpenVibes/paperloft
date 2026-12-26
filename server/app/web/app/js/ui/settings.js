@@ -2,6 +2,7 @@
 import { h, icon, dialog, confirmBox, toast, busy, copyText, ago, dateTime } from './dom.js';
 import { get, post, put, patch, del } from '../api.js';
 import { passwordField } from './auth.js';
+import { tidyDialog } from './tidy.js';
 
 export const SECTIONS = [
   ['account', 'Account', 'user'], ['devices', 'Devices', 'device'], ['people', 'People', 'people'],
@@ -82,6 +83,17 @@ const VIEWS = {
   async ai(app, body, draw) {
     const { tokens } = await get('/tokens');
     const name = h('input', { placeholder: 'For example: Claude on my laptop', maxLength: 100, 'aria-label': 'Key name', required: true });
+    const apps = [...new Set([...tokens.map((t) => t.app_name), ...app.store.tree.collections.map((w) => w.app_name)].filter(Boolean))];
+    const appList = h('datalist', { id: 'app-names' }, apps.map((a) => h('option', { value: a })));
+    const appField = (value = '') => { const i = h('input', { value, placeholder: 'For example: Hookmill', maxLength: 100, 'aria-label': 'This key is for', autocomplete: 'off' }); i.setAttribute('list', appList.id); return i; };
+    const FOR = 'New pages this key writes go into that app’s collection. Empty: they go into Personal.';
+    const forApp = appField();
+    const changeApp = (t) => dialog(`What “${t.name}” is for`, (close) => {
+      const input = appField(t.app_name ?? '');
+      input.autofocus = true;
+      return h('form.stack', { onsubmit: (e) => { e.preventDefault(); busy(e.submitter, async () => { await patch(`/tokens/${t.id}`, { app_name: input.value }); close(); draw(); }); } },
+        field('This key is for', input, `${FOR} Pages it wrote before stay where they are.`), h('div.row.end', h('button.btn', { onclick: () => close() }, 'Cancel'), h('button.btn.primary', { type: 'submit' }, 'Save')));
+    });
     const url = `${location.origin}/mcp`;
     const cmd = (t) => `claude mcp add --scope user --transport http paperloft ${url} --header "Authorization: Bearer ${t}"`;
     const json = (t) => JSON.stringify({ mcpServers: { paperloft: { type: 'http', url, headers: { Authorization: `Bearer ${t}` } } } }, null, 2);
@@ -89,12 +101,14 @@ const VIEWS = {
     const reveal = (t) => dialog(`Key for ${t.name}`, (close) => [h('p', 'Copy it now. It is shown only this once.'), code('Key', t.token), code('Claude Code', cmd(t.token)), code('Other agents', json(t.token)), h('div.row.end', h('button.btn.primary', { onclick: () => close() }, 'Done'))], { wide: true });
     body.replaceChildren(
       card(null, 'A key lets an AI agent search, read and edit your notes through MCP. Its edits show up in page history like any other. Make one key per agent, so you can revoke them one by one.',
-        h('form.row', { onsubmit: (e) => { e.preventDefault(); busy(e.submitter, async () => { const t = await post('/tokens', { name: name.value }); draw(); reveal(t); }); } }, name, h('button.btn.primary', { type: 'submit' }, 'Make a key'))),
-      card('Keys', null, tokens.length ? h('ul.rows', tokens.map((t) => h('li', icon('key'), h('div', h('b', t.name), h('small', `Made ${ago(t.created_at)} · ${t.last_used_at ? `last used ${ago(t.last_used_at)}` : 'never used'}`)), h('button.btn.small.danger', { onclick: (e) => busy(e.currentTarget, async () => {
+        h('form.stack', { onsubmit: (e) => { e.preventDefault(); busy(e.submitter, async () => { const t = await post('/tokens', { name: name.value, app_name: forApp.value }); draw(); reveal(t); }); } },
+          field('Name', name), field('This key is for (optional)', forApp, FOR), appList, h('div.row', h('button.btn.primary', { type: 'submit' }, 'Make a key')))),
+      card('Keys', null, tokens.length ? h('ul.rows', tokens.map((t) => h('li', icon('key'), h('div', h('b', t.name), t.app_name ? h('span.badge.calm', `For ${t.app_name}`) : null, h('small', `Made ${ago(t.created_at)} · ${t.last_used_at ? `last used ${ago(t.last_used_at)}` : 'never used'}`)), h('button.btn.small', { onclick: () => changeApp(t) }, t.app_name ? 'Change app' : 'Set app'), h('button.btn.small.danger', { onclick: (e) => busy(e.currentTarget, async () => {
         if (!await confirmBox(`Revoke “${t.name}”?`, 'Whatever uses this key loses access to your notes at once.', 'Revoke')) return;
         await del(`/tokens/${t.id}`);
         draw();
       }) }, 'Revoke')))) : h('p.quiet', 'No keys yet.')),
+      card('Tidy up', 'Pages agents wrote into Personal can move to their collections. You choose which.', h('div.row', h('button.btn', { onclick: () => tidyDialog(app) }, icon('tidy', 16), 'Look through them'))),
       card('How to connect', `The address is ${url}.`, code('Claude Code', cmd('<key>')), code('Other agents', json('<key>'))),
     );
   },

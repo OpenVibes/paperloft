@@ -4,7 +4,7 @@
 const LIMIT = 300;
 const MERGE_MS = 900;
 const PAGE = ['title', 'icon', 'cover', 'parent_id', 'workspace_id', 'sort_order', 'is_favorite', 'deleted_at'];
-const SPACE = ['name', 'icon', 'sort_order'];
+const SPACE = ['name', 'icon', 'color', 'cover', 'sort_order'];
 const pick = (r, f) => Object.fromEntries(f.map((k) => [k, r[k] ?? null]));
 
 export class History {

@@ -1,8 +1,8 @@
-// The index on the left: Favorites, workspaces, Personal. A workspace's title opens and closes it;
-// Personal is its own section and always open.
-import { h, icon, iconButton, menu, contextMenu, confirmBox, pageIcon, toast } from './dom.js';
-import { emojiPicker } from './pickers.js';
+// The index on the left: Favorites, workspaces, Personal, collections. A workspace's title opens and
+// closes it; Personal is its own section and always open. Collections show once there is one.
+import { h, icon, iconButton, menu, contextMenu, pageIcon, mod } from './dom.js';
 import { pageMenu } from './pageview.js';
+import { nameOf, spaceMenu } from './spacemenu.js';
 import { isConflict, titleOf } from '../store.js';
 
 export class Index {
@@ -40,25 +40,29 @@ export class Index {
     const { app } = this;
     const { tree } = app.store;
     const focus = document.activeElement?.closest?.('.item')?.dataset;
+    const focusSpace = document.activeElement?.closest?.('.space')?.dataset.space;
     const top = this.body.scrollTop;
     const fav = tree.favorites();
     const head = (title, ...tools) => h('div.sec', h('h2', title), tools);
     const rows = [];
     if (fav.length) rows.push(head('Favorites'), ...fav.map((p) => this.#item(p, 0, { fav: true })));
     rows.push(h('div.sec', { data: { spaces: '' } }, h('h2', 'Workspaces'), iconButton('plus', 'New workspace', () => this.newSpace())));
-    for (const w of tree.workspaces) {
+    const space = (w) => {
       const shut = this.closed.has(w.id);
-      rows.push(this.#space(w, shut));
-      if (!shut) rows.push(...this.#branch(tree.roots(w.id), 0), ...(tree.roots(w.id).length ? [] : [h('p.none', { data: { space: w.id } }, 'No pages yet')]));
-    }
+      const inside = tree.roots(w.id);
+      return [this.#space(w, shut), ...(shut ? [] : inside.length ? this.#branch(inside, 0) : [h('p.none', { data: { space: w.id } }, 'No pages yet')])];
+    };
+    rows.push(...tree.workspaces.flatMap(space));
     rows.push(h('div.sec', { data: { space: '' } }, h('h2', 'Personal'), iconButton('plus', 'New page in Personal', () => app.newPage({ space: null }))));
     rows.push(...this.#branch(tree.roots(null), 0));
     if (!tree.roots(null).length) rows.push(h('p.none', { data: { space: '' } }, 'No pages yet'));
+    if (tree.collections.length) rows.push(h('div.sec', { data: { collections: '' } }, h('h2', 'Collections')), ...tree.collections.flatMap(space));
     this.body.replaceChildren(...rows);
     this.body.scrollTop = top;
     const n = tree.trash().length;
     this.trashCount.textContent = n || '';
     if (focus?.page) this.body.querySelector(`[data-page="${focus.page}"] a`)?.focus({ preventScroll: true });
+    if (focusSpace) this.body.querySelector(`.space[data-space="${focusSpace}"] .space-name`)?.focus({ preventScroll: true });
   }
 
   #branch(pages, depth) {
@@ -84,29 +88,11 @@ export class Index {
 
   #space(w, shut) {
     const { app } = this;
-    const { tree } = app.store;
-    const i = tree.workspaces.indexOf(w);
-    const el = h('div.space', { data: { space: w.id } },
-      h('button.space-name', { 'aria-expanded': String(!shut), onclick: () => { if (shut) this.closed.delete(w.id); else this.closed.add(w.id); this.#save(); this.draw(); } }, w.icon ? h('span.pi', w.icon) : null, h('span.name', w.name || 'Untitled')),
-      shut ? h('span.count', tree.count(w.id) || '') : null,
-      h('span.tools', iconButton('more', `Options for ${w.name}`, (e) => menu(e.currentTarget, items(), { side: 'right' }), { tabIndex: -1 }), iconButton('plus', `New page in ${w.name}`, () => app.newPage({ space: w.id }), { tabIndex: -1 })));
-    const swap = (j) => {
-      const list = tree.workspaces.filter((x) => x !== w);
-      const [a, b] = [list[j - 1], list[j]];
-      app.history.act(() => app.store.editSpace(w.id, { sort_order: a && b ? (a.sort_order + b.sort_order) / 2 : a ? a.sort_order + 1024 : b.sort_order - 1024 }));
-    };
-    const items = () => [
-      { label: 'New page', icon: 'plus', run: () => app.newPage({ space: w.id }) },
-      { label: 'Rename', icon: 'pen', run: () => this.#rename(el.querySelector('.name'), w.name, (t) => t && app.history.act(() => app.store.editSpace(w.id, { name: t.slice(0, 120) }))) },
-      { label: 'Change icon…', icon: 'smile', run: () => emojiPicker(el, w.icon, (e) => app.history.act(() => app.store.editSpace(w.id, { icon: e }))) },
-      { label: 'Move up', icon: 'up', disabled: i === 0, run: () => swap(i - 1) },
-      { label: 'Move down', icon: 'dn', disabled: i === tree.workspaces.length - 1, run: () => swap(i + 1) },
-      '-', { label: 'Delete workspace…', icon: 'trash', danger: true, run: async () => {
-        if (!await confirmBox(`Delete “${w.name}”?`, 'Its pages move to Personal. No page is deleted.', 'Delete workspace')) return;
-        app.store.removeSpace(w.id);
-        toast(`“${w.name}” is gone. Its pages are in Personal.`);
-      } },
-    ];
+    const el = h('div.space', { data: { space: w.id }, class: app.view.space === w.id ? 'here' : '' },
+      h('button.space-name', { 'aria-expanded': String(!shut), onclick: () => { if (shut) this.closed.delete(w.id); else this.closed.add(w.id); this.#save(); this.draw(); } }, w.icon ? h('span.pi', w.icon) : null, h('span.name', nameOf(w))),
+      shut ? h('span.count', app.store.tree.count(w.id) || '') : null,
+      h('span.tools', iconButton('open', `Open ${nameOf(w)} as a page`, () => app.openSpace(w.id), { tabIndex: -1 }), iconButton('more', `Options for ${nameOf(w)}`, (e) => menu(e.currentTarget, items(), { side: 'right' }), { tabIndex: -1 }), iconButton('plus', `New page in ${nameOf(w)}`, () => app.newPage({ space: w.id }), { tabIndex: -1 })));
+    const items = () => spaceMenu(app, w.id, { inIndex: true, anchor: el, rename: () => this.#rename(el.querySelector('.name'), w.name, (t) => t && app.history.act(() => app.store.editSpace(w.id, { name: t.slice(0, 120) }))) });
     contextMenu(el, items);
     return el;
   }
@@ -139,6 +125,7 @@ export class Index {
     const to = (r) => r?.querySelector('a, .space-name')?.focus();
     const i = rows.indexOf(row);
     const id = row.dataset.page;
+    if (e.key === 'Enter' && mod(e) && row.dataset.space) { e.preventDefault(); this.app.openSpace(row.dataset.space); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); to(rows[i + 1]); }
     if (e.key === 'ArrowUp') { e.preventDefault(); to(rows[i - 1]); }
     if (e.key === 'ArrowRight' && id && !this.open.has(id)) { e.preventDefault(); this.toggle(id, true); }
