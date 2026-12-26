@@ -83,13 +83,7 @@ fun PagePickerDialog(
                 ) {
                     if (allowRootOption) {
                         item(key = "header-dest") {
-                            Text(
-                                text = "Workspaces",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
+                            PickerHeader("Workspaces")
                         }
                         item(key = "opt-open") {
                             Surface(
@@ -117,7 +111,8 @@ fun PagePickerDialog(
                             }
                         }
                         if (onSelectWorkspace != null) {
-                            items(matchingWorkspaces, key = { "ws-${it.id}" }) { ws ->
+                            val (collections, own) = matchingWorkspaces.partition { it.isCollection }
+                            fun rows(list: List<WorkspaceEntity>) = items(list, key = { "ws-${it.id}" }) { ws ->
                                 Surface(
                                     color = Color.Transparent,
                                     shape = RoundedCornerShape(8.dp),
@@ -147,6 +142,11 @@ fun PagePickerDialog(
                                         )
                                     }
                                 }
+                            }
+                            rows(own)
+                            if (collections.isNotEmpty()) {
+                                item(key = "header-collections") { PickerHeader("Collections") }
+                                rows(collections)
                             }
                         }
                         if (candidates.isNotEmpty()) {
@@ -202,4 +202,10 @@ fun PagePickerDialog(
             }
         },
     )
+}
+
+@Composable
+private fun PickerHeader(text: String) {
+    Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 2.dp))
 }

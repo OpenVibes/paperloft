@@ -30,6 +30,16 @@ interface PageDao {
     @Query("SELECT * FROM pages WHERE purged = 0")
     suspend fun getAllNonPurged(): List<PageEntity>
 
+    @Query("SELECT * FROM pages WHERE workspace_id = :workspaceId AND purged = 0")
+    suspend fun getInWorkspace(workspaceId: String): List<PageEntity>
+
+    /** The pages with this in the title or the whole text; `%` and `_` in it are escaped with a backslash. */
+    @Query(
+        "SELECT id FROM pages WHERE purged = 0 AND deleted_at IS NULL " +
+            "AND (title LIKE :pattern ESCAPE '\\' OR content LIKE :pattern ESCAPE '\\')"
+    )
+    suspend fun idsContaining(pattern: String): List<String>
+
     @Query("SELECT * FROM pages WHERE dirty = 1")
     suspend fun getDirtyPages(): List<PageEntity>
 

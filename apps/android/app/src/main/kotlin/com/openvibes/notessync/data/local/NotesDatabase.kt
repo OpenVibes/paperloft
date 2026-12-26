@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [PageEntity::class, PageFtsEntity::class, WorkspaceEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class NotesDatabase : RoomDatabase() {
@@ -49,6 +49,19 @@ abstract class NotesDatabase : RoomDatabase() {
             }
         }
 
+        /** 0.9.0: what a workspace is (its own, or the collection of an app) and how it looks. */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE workspaces ADD COLUMN kind TEXT NOT NULL DEFAULT 'own'")
+                db.execSQL("ALTER TABLE workspaces ADD COLUMN app_name TEXT")
+                db.execSQL("ALTER TABLE workspaces ADD COLUMN color TEXT")
+                db.execSQL("ALTER TABLE workspaces ADD COLUMN cover TEXT")
+                db.execSQL("ALTER TABLE workspaces ADD COLUMN known INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+
         @Volatile
         private var instance: NotesDatabase? = null
 
@@ -58,7 +71,7 @@ abstract class NotesDatabase : RoomDatabase() {
                     context.applicationContext,
                     NotesDatabase::class.java,
                     "notessync.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(*MIGRATIONS).build().also { instance = it }
             }
         }
     }

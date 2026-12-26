@@ -1,7 +1,11 @@
 package com.openvibes.notessync.data.remote
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 
 @Serializable
 data class ApiErrorEnvelope(
@@ -69,6 +73,8 @@ data class MeResponse(
 @Serializable
 data class CreateTokenRequest(
     val name: String,
+    /** The app the key is for: its new pages go into that app's collection (0.9.0). */
+    @SerialName("app_name") val appName: String? = null,
 )
 
 @Serializable
@@ -83,6 +89,7 @@ data class CreateTokenResponse(
 data class ApiTokenDto(
     val id: String,
     val name: String,
+    @SerialName("app_name") val appName: String? = null,
     @SerialName("created_at") val createdAt: String,
     @SerialName("last_used_at") val lastUsedAt: String? = null,
 )
@@ -103,8 +110,15 @@ data class WorkspaceDto(
     val purged: Boolean = false,
     val rev: Int,
     val seq: Int,
+    /** Null from a server older than 0.9.0, which knows none of these four. */
+    val kind: String? = null,
+    @SerialName("app_name") val appName: String? = null,
+    val color: String? = null,
+    val cover: String? = null,
 )
 
+/** The last four are left out of the JSON unless they are set. To clear a colour or cover, send [JsonNull]. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SyncWorkspaceChangeDto(
     val id: String,
@@ -115,6 +129,10 @@ data class SyncWorkspaceChangeDto(
     @SerialName("created_at") val createdAt: String,
     @SerialName("updated_at") val updatedAt: String,
     val purged: Boolean = false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val kind: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("app_name") val appName: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val color: JsonPrimitive? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val cover: JsonPrimitive? = null,
 )
 
 @Serializable

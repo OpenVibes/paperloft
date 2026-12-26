@@ -4,7 +4,6 @@ import androidx.room.withTransaction
 import com.openvibes.notessync.data.local.FtsQuerySanitizer
 import com.openvibes.notessync.data.local.NotesDatabase
 import com.openvibes.notessync.data.local.PageEntity
-import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.sync.SyncCoordinator
 import com.openvibes.notessync.util.ConflictTitleHelper
 import com.openvibes.notessync.util.TimeUtil
@@ -18,134 +17,6 @@ class PageRepository(
     private val dao = database.pageDao()
     private val wsDao = database.workspaceDao()
 
-    fun observeActiveWorkspaces(): Flow<List<WorkspaceEntity>> = wsDao.observeActive()
-
-    suspend fun createWorkspace(name: String, icon: String? = null): WorkspaceEntity {
-        val cleanName = name.trim().take(120).ifEmpty { "Untitled" }
-        val now = TimeUtil.nowUtcMs()
-        val created = database.withTransaction {
-            val existing = wsDao.getAllActive()
-            val sortOrder = if (existing.isEmpty()) 1024.0 else existing.maxOf { it.sortOrder } + 1024.0
-            val entity = WorkspaceEntity(
-                id = TimeUtil.newUuid(),
-                name = cleanName,
-                icon = icon?.takeIf { it.isNotBlank() },
-                sortOrder = sortOrder,
-                createdAt = now,
-                updatedAt = now,
-                purged = false,
-                rev = 0,
-                seq = 0,
-                baseRev = 0,
-                dirty = true,
-                localVersion = 1,
-                syncError = null,
-            )
-            wsDao.upsert(entity)
-            entity
-        }
-        syncCoordinator.scheduleDebouncedEditSync()
-        return created
-    }
-
-    suspend fun renameWorkspace(workspaceId: String, newName: String) {
-        val clean = newName.trim().take(120)
-        if (clean.isEmpty()) return
-        val now = TimeUtil.nowUtcMs()
-        database.withTransaction {
-            val current = wsDao.getById(workspaceId) ?: return@withTransaction
-            if (current.name == clean) return@withTransaction
-            wsDao.upsert(
-                current.copy(
-                    name = clean,
-                    updatedAt = now,
-                    dirty = true,
-                    localVersion = current.localVersion + 1,
-                    syncError = null,
-                )
-            )
-        }
-        syncCoordinator.scheduleDebouncedEditSync()
-    }
-
-    suspend fun setWorkspaceIcon(workspaceId: String, icon: String?) {
-        val clean = icon?.takeIf { it.isNotBlank() }
-        val now = TimeUtil.nowUtcMs()
-        database.withTransaction {
-            val current = wsDao.getById(workspaceId) ?: return@withTransaction
-            if (current.icon == clean) return@withTransaction
-            wsDao.upsert(
-                current.copy(
-                    icon = clean,
-                    updatedAt = now,
-                    dirty = true,
-                    localVersion = current.localVersion + 1,
-                    syncError = null,
-                )
-            )
-        }
-        syncCoordinator.scheduleDebouncedEditSync()
-    }
-
-    /** Returns what [bringBackWorkspace] needs to undo it. */
-    suspend fun deleteWorkspace(workspaceId: String): DeletedWorkspace? {
-        val now = TimeUtil.nowUtcMs()
-        var deleted: DeletedWorkspace? = null
-        database.withTransaction {
-            val current = wsDao.getById(workspaceId) ?: return@withTransaction
-            val pagesInWs = dao.getAllNonPurged().filter { it.workspaceId == workspaceId }
-            deleted = DeletedWorkspace(current, pagesInWs.map { it.id })
-            for (p in pagesInWs) {
-                dao.upsert(
-                    p.copy(
-                        workspaceId = null,
-                        updatedAt = now,
-                        dirty = true,
-                        localVersion = p.localVersion + 1,
-                        syncError = null,
-                    )
-                )
-            }
-            if (current.rev == 0) {
-                wsDao.deleteById(workspaceId)
-            } else {
-                wsDao.upsert(
-                    current.copy(
-                        name = "",
-                        icon = null,
-                        purged = true,
-                        updatedAt = now,
-                        dirty = true,
-                        localVersion = current.localVersion + 1,
-                        syncError = null,
-                    )
-                )
-            }
-        }
-        syncCoordinator.scheduleDebouncedEditSync()
-        return deleted
-    }
-
-    class DeletedWorkspace(val workspace: WorkspaceEntity, val pageIds: List<String>)
-
-    /** The server never reuses a deleted workspace's id, so it comes back as a new one with the same pages. */
-    suspend fun bringBackWorkspace(deleted: DeletedWorkspace) {
-        val now = TimeUtil.nowUtcMs()
-        database.withTransaction {
-            val old = deleted.workspace
-            val again = old.copy(id = TimeUtil.newUuid(), updatedAt = now, purged = false, rev = 0, seq = 0,
-                baseRev = 0, dirty = true, localVersion = 1, syncError = null)
-            wsDao.upsert(again)
-            for (id in deleted.pageIds) {
-                val page = dao.getById(id) ?: continue
-                if (page.purged || page.workspaceId != null) continue
-                dao.upsert(page.copy(workspaceId = again.id, updatedAt = now, dirty = true,
-                    localVersion = page.localVersion + 1, syncError = null))
-            }
-        }
-        syncCoordinator.scheduleDebouncedEditSync()
-    }
-
     fun observeAllNonPurged(): Flow<List<PageEntity>> = dao.observeAllNonPurged()
 
     fun observeActivePages(): Flow<List<PageEntity>> =
@@ -153,6 +24,12 @@ class PageRepository(
 
     fun observeTrashedPages(): Flow<List<PageEntity>> =
         dao.observeAllNonPurged().map { PageTreeHelper.trashedPages(it) }
+
+    /** Ids of the pages with [words] anywhere in the title or the text, in any case. */
+    suspend fun idsContaining(words: String): Set<String> {
+        val escaped = words.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return if (escaped.isEmpty()) emptySet() else dao.idsContaining("%$escaped%").toSet()
+    }
 
     fun observePage(id: String): Flow<PageEntity?> = dao.observeById(id)
 

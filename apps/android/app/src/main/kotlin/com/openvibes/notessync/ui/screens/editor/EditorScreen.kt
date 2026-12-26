@@ -81,11 +81,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -110,11 +107,14 @@ import com.openvibes.notessync.ui.components.ActionSheet
 import com.openvibes.notessync.ui.components.BarButton
 import com.openvibes.notessync.ui.components.ConflictBadge
 import com.openvibes.notessync.ui.components.Cover
-import com.openvibes.notessync.ui.components.CoverBanner
 import com.openvibes.notessync.ui.components.CoverPickerSheet
 import com.openvibes.notessync.ui.components.EmojiPickerSheet
 import com.openvibes.notessync.ui.components.HighlightedSnippetText
+import com.openvibes.notessync.ui.components.Ghost
+import com.openvibes.notessync.ui.components.StatusBarIcons
 import com.openvibes.notessync.ui.components.MovePageDialog
+import com.openvibes.notessync.ui.components.TopCover
+import com.openvibes.notessync.ui.components.pulledUp
 import com.openvibes.notessync.ui.components.NoteActions
 import com.openvibes.notessync.ui.components.PageGlyph
 import com.openvibes.notessync.ui.components.PageTile
@@ -343,6 +343,7 @@ fun EditorScreen(
                             side = side,
                             coverHeight = COVER + statusBar,
                             onOpenPage = onOpenPage,
+                            onOpenSpace = actions.openSpace,
                             onIcon = { showEmojiPicker = true },
                             onCover = { showCoverPicker = true },
                             onAddCover = viewModel::addCover,
@@ -596,19 +597,6 @@ fun EditorScreen(
     }
 }
 
-/** Light status bar icons over a dark cover; the theme's own ones everywhere else. */
-@Composable
-private fun StatusBarIcons(light: Boolean) {
-    val view = LocalView.current
-    val dark = isSystemInDarkTheme()
-    val window = (view.context as? Activity)?.window ?: return
-    DisposableEffect(light, dark) {
-        val bars = WindowCompat.getInsetsController(window, view)
-        bars.isAppearanceLightStatusBars = !light && !dark
-        onDispose { bars.isAppearanceLightStatusBars = !dark }
-    }
-}
-
 /** The top of a page: cover edge to edge, a big icon sitting on its lower edge, where the page lives, its title. */
 @Composable
 private fun PageHeader(
@@ -618,6 +606,7 @@ private fun PageHeader(
     side: Dp,
     coverHeight: Dp,
     onOpenPage: (String) -> Unit,
+    onOpenSpace: (String) -> Unit,
     onIcon: () -> Unit,
     onCover: () -> Unit,
     onAddCover: () -> Unit,
@@ -636,19 +625,7 @@ private fun PageHeader(
     }
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         if (cover != null) {
-            Box(
-                Modifier.layout { measurable, constraints ->
-                    val px = side.roundToPx()
-                    val w = constraints.maxWidth + px * 2
-                    val p = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
-                    layout(constraints.maxWidth, p.height) { p.place(-px, 0) }
-                },
-            ) {
-                CoverBanner(cover = cover, height = coverHeight, onClick = onCover)
-                if (!cover.isPale) {
-                    Box(Modifier.fillMaxWidth().height(110.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.36f), Color.Transparent))))
-                }
-            }
+            TopCover(cover, side, coverHeight, onCover)
         }
         if (!page.icon.isNullOrBlank()) {
             Box(
@@ -667,16 +644,14 @@ private fun PageHeader(
                     if (cover == null) Ghost(Icons.Outlined.Image, "Add cover", onAddCover)
                 }
             }
-            val place = listOfNotNull(state.currentWorkspace?.let { null to listOfNotNull(it.icon, it.name).joinToString(" ") }) +
-                state.breadcrumbs.map { it.id to listOfNotNull(it.icon, it.title.ifBlank { "Untitled" }).joinToString(" ") }
+            val place = listOfNotNull(state.currentWorkspace?.let { ws -> { onOpenSpace(ws.id) } to listOfNotNull(ws.icon, ws.name).joinToString(" ") }) +
+                state.breadcrumbs.map { p -> { onOpenPage(p.id) } to listOfNotNull(p.icon, p.title.ifBlank { "Untitled" }).joinToString(" ") }
             if (place.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    place.forEachIndexed { i, (id, name) ->
+                    place.forEachIndexed { i, (open, name) ->
                         if (i > 0) Text("  ›  ", style = MaterialTheme.typography.bodySmall, color = quiet)
                         Text(name, style = MaterialTheme.typography.bodySmall, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                                .then(if (id != null) Modifier.clip(RoundedCornerShape(6.dp)).clickable { onOpenPage(id) } else Modifier)
-                                .padding(vertical = 4.dp))
+                            modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(6.dp)).clickable(onClick = open).padding(vertical = 4.dp))
                     }
                 }
             }
@@ -713,25 +688,6 @@ private fun PageHeader(
                 }
             }
         }
-    }
-}
-
-/** Moves something up over what is above it, and everything below follows. */
-private fun Modifier.pulledUp(by: Dp) = layout { measurable, constraints ->
-    val p = measurable.measure(constraints)
-    val dy = by.roundToPx()
-    layout(p.width, (p.height - dy).coerceAtLeast(0)) { p.place(0, -dy) }
-}
-
-@Composable
-private fun Ghost(icon: ImageVector, label: String, onClick: () -> Unit) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).heightIn(min = 40.dp).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = color)
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = color)
     }
 }
 

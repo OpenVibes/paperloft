@@ -152,7 +152,7 @@ class SessionStore(
 
     /**
      * 0 until a cursor has been saved by a version that knows every page field: pages pulled by an
-     * older version lost fields it did not know (covers, 0.3.0), so they are pulled again once.
+     * older version lost fields it did not know (covers, 0.3.0; what a workspace is, 0.9.0), so they are pulled again once.
      */
     override suspend fun getCursor(): Long {
         val prefs = dataStore.data.first()
@@ -183,7 +183,7 @@ class SessionStore(
         private val KEY_DEVICE_ID = stringPreferencesKey("device_id")
         private val KEY_CURSOR = longPreferencesKey("sync_cursor")
         private val KEY_CURSOR_SCHEMA = intPreferencesKey("sync_cursor_schema")
-        private const val CURSOR_SCHEMA = 3
+        private const val CURSOR_SCHEMA = 4
         private val KEY_LAST_SYNC_AT = stringPreferencesKey("last_sync_at")
         private val KEY_AUTH_EXPIRED = booleanPreferencesKey("auth_expired")
 

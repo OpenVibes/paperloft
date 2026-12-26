@@ -81,7 +81,8 @@ private fun flatten(roots: List<PageTreeNode>, open: Map<String, Boolean>): List
 
 /**
  * The sidebar: Favorites, the workspaces, then Personal (pages in no workspace), which is a section of its own
- * and always open. A tap on a workspace opens or closes it; a long press on anything shows what it can do.
+ * and always open, then the collections, once there is one. A tap on a workspace opens or closes it; a long
+ * press on anything shows what it can do.
  */
 @Composable
 fun SidebarDrawerContent(
@@ -90,6 +91,8 @@ fun SidebarDrawerContent(
     pages: List<PageEntity>,
     trashedCount: Int,
     selectedPageId: String?,
+    selectedSpaceId: String?,
+    serverIsOld: Boolean,
     currentRoute: String,
     syncStatus: SyncStatus,
     actions: NoteActions,
@@ -106,6 +109,7 @@ fun SidebarDrawerContent(
     var workspaceMenu by remember { mutableStateOf<WorkspaceEntity?>(null) }
     var newWorkspace by remember { mutableStateOf(false) }
 
+    val (collections, own) = remember(workspaces) { workspaces.partition { it.isCollection } }
     val live = remember(workspaces) { workspaces.map { it.id }.toSet() }
     val byId = remember(pages) { pages.associateBy { it.id } }
     val favorites = remember(pages) { pages.filter { it.isFavorite }.sortedWith(PageTreeHelper.PAGE_ORDER_COMPARATOR) }
@@ -155,22 +159,12 @@ fun SidebarDrawerContent(
                         )
                     }
 
-                if (favorites.isNotEmpty()) {
-                    item(key = "favorites") { SectionHeader("Favorites") }
-                    items(favorites, key = { "fav-${it.id}" }) { page ->
-                        PageRow(page, 0, page.id == selectedPageId, null, {}, { actions.open(page.id) }, { pageMenu = page })
-                    }
-                }
-
-                item(key = "workspaces") { SectionHeader("Workspaces", "New workspace") { newWorkspace = true } }
-                if (workspaces.isEmpty()) {
-                    item(key = "no-workspaces") { EmptyRow("Group pages by project or topic") { newWorkspace = true } }
-                }
-                for (ws in workspaces) {
+                fun space(ws: WorkspaceEntity) {
                     val closed = closedWorkspaces[ws.id] == true
                     item(key = "ws-${ws.id}") {
                         WorkspaceRow(
                             workspace = ws,
+                            selected = ws.id == selectedSpaceId,
                             count = if (closed) PageTreeHelper.countPagesInWorkspace(pages, ws.id, live) else null,
                             onToggle = { closedWorkspaces[ws.id] = !closed },
                             onLongClick = { workspaceMenu = ws },
@@ -185,9 +179,27 @@ fun SidebarDrawerContent(
                     }
                 }
 
+                if (favorites.isNotEmpty()) {
+                    item(key = "favorites") { SectionHeader("Favorites") }
+                    items(favorites, key = { "fav-${it.id}" }) { page ->
+                        PageRow(page, 0, page.id == selectedPageId, null, {}, { actions.open(page.id) }, { pageMenu = page })
+                    }
+                }
+
+                item(key = "workspaces") { SectionHeader("Workspaces", "New workspace") { newWorkspace = true } }
+                if (own.isEmpty()) {
+                    item(key = "no-workspaces") { EmptyRow("Group pages by project or topic") { newWorkspace = true } }
+                }
+                own.forEach(::space)
+
                 item(key = "personal") { SectionHeader("Personal", "New page in Personal") { actions.create(null, null) } }
                 if (personal.isEmpty()) item(key = "no-personal") { EmptyRow("New page") { actions.create(null, null) } }
                 tree("own", personal, 0)
+
+                if (collections.isNotEmpty()) {
+                    item(key = "collections") { SectionHeader("Collections") }
+                    collections.forEach(::space)
+                }
             }
 
             Row(
@@ -203,7 +215,9 @@ fun SidebarDrawerContent(
     }
 
     pageMenu?.let { target -> PageActionSheet(byId[target.id] ?: target, pages, workspaces, actions) { pageMenu = null } }
-    workspaceMenu?.let { WorkspaceActionSheet(it, actions) { workspaceMenu = null } }
+    workspaceMenu?.let {
+        WorkspaceActionSheet(it, PageTreeHelper.countPagesInWorkspace(pages, it.id, live), actions, { workspaceMenu = null }, serverIsOld = serverIsOld)
+    }
     if (newWorkspace) NewWorkspaceDialog(actions.createWorkspace) { newWorkspace = false }
 }
 
@@ -261,6 +275,7 @@ private fun PlusButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun WorkspaceRow(
     workspace: WorkspaceEntity,
+    selected: Boolean,
     count: Int?,
     onToggle: () -> Unit,
     onLongClick: () -> Unit,
@@ -270,10 +285,10 @@ private fun WorkspaceRow(
     val haptics = LocalHapticFeedback.current
     Row(
         modifier
-            .sidebarRow()
+            .sidebarRow(selected)
             .combinedClickable(
-                onClickLabel = if (count == null) "Close workspace" else "Open workspace",
-                onLongClickLabel = "Workspace options",
+                onClickLabel = if (count == null) "Close" else "Open",
+                onLongClickLabel = "Options",
                 onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
                 onClick = onToggle,
             )

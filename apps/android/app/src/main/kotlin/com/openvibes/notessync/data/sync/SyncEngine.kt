@@ -1,6 +1,7 @@
 package com.openvibes.notessync.data.sync
 
 import com.openvibes.notessync.data.local.PageEntity
+import com.openvibes.notessync.data.local.WorkspaceEntity
 import com.openvibes.notessync.data.remote.ApiException
 import com.openvibes.notessync.data.remote.PageDto
 import com.openvibes.notessync.data.remote.SyncChangeResultDto
@@ -51,7 +52,7 @@ class SyncEngine(
 
         try {
             val deviceId = metadataStore.getDeviceId()
-            pushDirtyPages(deviceId)
+            pushChanges(deviceId)
             pullRemoteChanges()
 
             val syncedAt = TimeUtil.nowUtcMs()
@@ -81,26 +82,35 @@ class SyncEngine(
         }
     }
 
-    private suspend fun pushDirtyPages(deviceId: String) {
-        val dirtyWorkspaces = pageStore.getDirtyWorkspaces()
-        if (dirtyWorkspaces.isNotEmpty()) {
-            val wsBatch = dirtyWorkspaces.take(PUSH_BATCH_LIMIT)
-            val wsSnapshots = wsBatch.associate { it.id to it.localVersion }
-            val wsResp = remoteApi.push(
+    /**
+     * Workspaces first, so a new page finds its workspace, but deleted ones last: the server puts the pages it
+     * still sees in a deleted workspace back into Personal, and that would win over where they really went.
+     */
+    private suspend fun pushChanges(deviceId: String) {
+        pushWorkspaces(deviceId) { !it.purged }
+        pushDirtyPages(deviceId)
+        pushWorkspaces(deviceId) { it.purged }
+    }
+
+    private suspend fun pushWorkspaces(deviceId: String, which: (WorkspaceEntity) -> Boolean) {
+        for (batch in pageStore.getDirtyWorkspaces().filter(which).chunked(PUSH_BATCH_LIMIT)) {
+            val snapshots = batch.associate { it.id to it.localVersion }
+            val response = remoteApi.push(
                 SyncPushRequest(
                     deviceId = deviceId,
                     changes = emptyList(),
-                    workspaces = wsBatch.map { it.toSyncWorkspaceChangeDto() },
+                    workspaces = batch.map { it.toSyncWorkspaceChangeDto() },
                 )
             )
             pageStore.runInTransaction {
-                for (result in wsResp.workspaceResults) {
-                    val snapVer = wsSnapshots[result.id] ?: continue
-                    applyWorkspacePushResult(result, snapVer)
+                for (result in response.workspaceResults) {
+                    applyWorkspacePushResult(result, snapshots[result.id] ?: continue)
                 }
             }
         }
+    }
 
+    private suspend fun pushDirtyPages(deviceId: String) {
         var iterations = 0
         var lastBatchIds = emptySet<String>()
 
@@ -253,17 +263,18 @@ class SyncEngine(
             "applied", "merged" -> {
                 val sw = result.workspace ?: return
                 if (sw.purged) {
-                    if (current == null || current.localVersion == snapshotVersion) {
-                        pageStore.deleteWorkspaceById(result.id)
+                    pageStore.deleteWorkspaceById(result.id)
+                    if (current == null || current.purged) {
                         pageStore.clearWorkspaceFromPages(result.id)
                     } else {
-                        pageStore.upsertWorkspace(
-                            current.copy(baseRev = sw.rev, rev = sw.rev, seq = sw.seq, dirty = true, syncError = null)
-                        )
+                        // Brought back while its deletion was on the way: the server never reuses the id.
+                        val again = current.copy(id = TimeUtil.newUuid(), rev = 0, seq = 0, baseRev = 0, dirty = true, syncError = null)
+                        pageStore.upsertWorkspace(again)
+                        pageStore.movePagesToWorkspace(result.id, again.id)
                     }
                 } else if (current != null && current.localVersion != snapshotVersion) {
                     pageStore.upsertWorkspace(
-                        current.copy(baseRev = sw.rev, rev = sw.rev, seq = sw.seq, dirty = true, syncError = null)
+                        current.copy(baseRev = sw.rev, rev = sw.rev, seq = sw.seq, dirty = true, syncError = null).learningFrom(sw)
                     )
                 } else {
                     pageStore.upsertWorkspace(
@@ -272,6 +283,7 @@ class SyncEngine(
                             dirty = false,
                             localVersion = current?.localVersion ?: 0,
                             syncError = null,
+                            was = current,
                         )
                     )
                 }
@@ -293,10 +305,13 @@ class SyncEngine(
             }
             return
         }
-        if (local == null) {
-            pageStore.upsertWorkspace(remoteWs.toEntity(baseRev = remoteWs.rev, dirty = false, localVersion = 0, syncError = null))
-        } else if (!local.dirty) {
-            pageStore.upsertWorkspace(remoteWs.toEntity(baseRev = remoteWs.rev, dirty = false, localVersion = local.localVersion, syncError = null))
+        if (local != null && local.dirty) {
+            val learned = local.learningFrom(remoteWs)
+            if (learned != local) pageStore.upsertWorkspace(learned)
+        } else {
+            pageStore.upsertWorkspace(
+                remoteWs.toEntity(baseRev = remoteWs.rev, dirty = false, localVersion = local?.localVersion ?: 0, syncError = null, was = local)
+            )
         }
     }
 
@@ -318,6 +333,9 @@ class SyncEngine(
                     syncError = null,
                 )
             )
+        } else if (local.syncError != null && local.baseRev == remotePage.rev) {
+            // The server refused this page's last edit, so it only exists here. Pulling the same version again
+            // brings nothing new and would wipe it.
         } else if (!local.dirty) {
             pageStore.upsert(
                 remotePage.toEntity(

@@ -75,7 +75,7 @@ class ApiClient(
     private val httpClient: OkHttpClient = defaultOkHttpClient(),
 ) : SyncRemoteApi {
 
-    private val json = Json {
+    internal val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         explicitNulls = true
@@ -193,9 +193,9 @@ class ApiClient(
         }
     }
 
-    suspend fun createToken(name: String): CreateTokenResponse {
+    suspend fun createToken(name: String, app: String? = null): CreateTokenResponse {
         val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "tokens")
-        val payload = json.encodeToString(CreateTokenRequest(name))
+        val payload = json.encodeToString(CreateTokenRequest(name, app))
         return executeAuthenticated("POST", url, payload.toRequestBody(mediaTypeJson)) { bodyStr ->
             json.decodeFromString(bodyStr)
         }
@@ -204,6 +204,14 @@ class ApiClient(
     suspend fun deleteToken(tokenId: String) {
         val url = buildUrl(sessionAccessor.getBaseUrl(), "api", "v1", "tokens", tokenId)
         executeAuthenticated("DELETE", url, body = null) { }
+    }
+
+    /** A signed-in request with JSON both ways; returns the answer as it came. */
+    internal suspend fun send(method: String, path: List<String>, query: Map<String, String> = emptyMap(), body: String? = null): String {
+        val url = buildUrlBuilder(sessionAccessor.getBaseUrl(), "api", "v1", *path.toTypedArray())
+            .apply { query.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return executeAuthenticated(method, url, body?.toRequestBody(mediaTypeJson)) { it }
     }
 
     override suspend fun push(request: SyncPushRequest): SyncPushResponse {

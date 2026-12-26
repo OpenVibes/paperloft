@@ -6,6 +6,7 @@ import com.openvibes.notessync.data.remote.PageDto
 import com.openvibes.notessync.data.remote.SyncChangeDto
 import com.openvibes.notessync.data.remote.SyncWorkspaceChangeDto
 import com.openvibes.notessync.data.remote.WorkspaceDto
+import kotlinx.serialization.json.JsonPrimitive
 
 sealed class SyncStatus {
     abstract val pendingCount: Int
@@ -49,13 +50,20 @@ fun WorkspaceEntity.toSyncWorkspaceChangeDto(): SyncWorkspaceChangeDto = SyncWor
     createdAt = createdAt,
     updatedAt = updatedAt,
     purged = purged,
+    // The server takes these two only when it makes the workspace.
+    kind = kind.takeIf { baseRev == 0 },
+    appName = appName.takeIf { baseRev == 0 },
+    color = JsonPrimitive(color).takeIf { known and WorkspaceEntity.KNOWS_COLOR != 0 },
+    cover = JsonPrimitive(cover).takeIf { known and WorkspaceEntity.KNOWS_COVER != 0 },
 )
 
+/** [was] is what the phone has: an older server says nothing of kind and look, and that must not clear them. */
 fun WorkspaceDto.toEntity(
     baseRev: Int,
     dirty: Boolean,
     localVersion: Int,
     syncError: String?,
+    was: WorkspaceEntity? = null,
 ): WorkspaceEntity = WorkspaceEntity(
     id = id,
     name = name,
@@ -70,6 +78,20 @@ fun WorkspaceDto.toEntity(
     dirty = dirty,
     localVersion = localVersion,
     syncError = syncError,
+    kind = kind ?: was?.kind ?: WorkspaceEntity.OWN,
+    appName = if (kind != null) appName else was?.appName,
+    color = if (kind != null) color else was?.color,
+    cover = if (kind != null) cover else was?.cover,
+    known = if (kind != null) WorkspaceEntity.KNOWS_ALL else was?.known ?: 0,
+)
+
+/** Takes over what this phone doesn't know yet, and leaves its own unsent edit alone. */
+fun WorkspaceEntity.learningFrom(dto: WorkspaceDto): WorkspaceEntity = if (dto.kind == null) this else copy(
+    kind = dto.kind,
+    appName = dto.appName,
+    color = if (known and WorkspaceEntity.KNOWS_COLOR != 0) color else dto.color,
+    cover = if (known and WorkspaceEntity.KNOWS_COVER != 0) cover else dto.cover,
+    known = WorkspaceEntity.KNOWS_ALL,
 )
 
 fun PageEntity.toSyncChangeDto(): SyncChangeDto = SyncChangeDto(

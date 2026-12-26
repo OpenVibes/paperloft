@@ -105,6 +105,7 @@ fun HomeScreen(
     syncStatus: SyncStatus,
     authExpired: Boolean,
     showDrawerButton: Boolean,
+    serverIsOld: Boolean,
     actions: NoteActions,
     onOpenDrawer: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -155,7 +156,7 @@ fun HomeScreen(
                 if (showDrawerButton) BarButton(Icons.Outlined.Menu, "Open menu", onOpenDrawer) else Spacer(Modifier.width(12.dp))
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp).alpha(barTitle))
-                if (workspace != null) BarButton(Icons.Outlined.MoreHoriz, "Workspace options", { workspaceMenu = workspace })
+                if (workspace != null) BarButton(Icons.Outlined.MoreHoriz, "Options for ${workspace.name}", { workspaceMenu = workspace })
                 BarButton(Icons.Outlined.AutoAwesome, "Ask AI", onOpenAskAi)
             }
         },
@@ -196,7 +197,7 @@ fun HomeScreen(
                             ) {
                                 item { FilterPill("All", null, filter == null) { filter = null } }
                                 item { FilterPill("Personal", null, filter == PERSONAL) { filter = PERSONAL } }
-                                items(workspaces, key = { it.id }) { ws ->
+                                items(workspaces.sortedBy { it.isCollection }, key = { it.id }) { ws ->
                                     FilterPill(ws.name, ws.icon, filter == ws.id) { filter = ws.id }
                                 }
                             }
@@ -235,7 +236,7 @@ fun HomeScreen(
     }
 
     pageMenu?.let { target -> PageActionSheet(byId[target.id] ?: target, activePages, workspaces, actions) { pageMenu = null } }
-    workspaceMenu?.let { WorkspaceActionSheet(it, actions) { workspaceMenu = null } }
+    workspaceMenu?.let { WorkspaceActionSheet(it, shown.size, actions, { workspaceMenu = null }, serverIsOld = serverIsOld) }
 }
 
 @Composable

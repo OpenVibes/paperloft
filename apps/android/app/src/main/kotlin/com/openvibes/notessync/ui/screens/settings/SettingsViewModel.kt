@@ -9,11 +9,13 @@ import com.openvibes.notessync.data.local.SessionStore
 import com.openvibes.notessync.data.remote.ApiException
 import com.openvibes.notessync.data.remote.ApiTokenDto
 import com.openvibes.notessync.data.remote.HealthResponse
+import com.openvibes.notessync.data.remote.setTokenApp
 import com.openvibes.notessync.data.sync.SyncStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -34,6 +36,10 @@ data class SettingsUiState(
     val tokensOfflineMessage: String? = null,
     val newlyCreatedSecretToken: String? = null,
     val isCreatingToken: Boolean = false,
+    /** Hides what came with server 0.9.0. */
+    val serverIsOld: Boolean = false,
+    /** Apps there are already, to choose from when saying what a key is for. */
+    val knownApps: List<String> = emptyList(),
     val isLoggingOut: Boolean = false,
     // Note-taking taste (CONTRACT §4): read by the in-app AI and every MCP client before writing.
     val tasteDraft: String = "",
@@ -94,6 +100,7 @@ class SettingsViewModel(
                 }
             }
         }
+        viewModelScope.launch { container.serverAge.isOld.collect { old -> _uiState.update { it.copy(serverIsOld = old) } } }
         loadTokens()
         loadTaste()
     }
@@ -152,6 +159,7 @@ class SettingsViewModel(
             container.sessionStore.setServerUrl(normalized)
             try {
                 val health = container.apiClient.health(normalized)
+                container.serverAge.note(health)
                 _uiState.update { it.copy(isTestingHealth = false, healthResult = health, healthError = null) }
                 loadTokens()
             } catch (e: Exception) {
@@ -176,8 +184,10 @@ class SettingsViewModel(
             _uiState.update { it.copy(tokensLoading = true, tokensOfflineMessage = null) }
             try {
                 val resp = container.apiClient.listTokens()
+                val apps = container.workspaceRepository.observeActive().first().mapNotNull { it.appName }
                 _uiState.update {
-                    it.copy(tokensLoading = false, tokens = resp.tokens, tokensOfflineMessage = null)
+                    it.copy(tokensLoading = false, tokens = resp.tokens, tokensOfflineMessage = null,
+                        knownApps = (apps + resp.tokens.mapNotNull { t -> t.appName }).distinct().sorted())
                 }
             } catch (_: ApiException.NetworkError) {
                 _uiState.update {
@@ -197,13 +207,29 @@ class SettingsViewModel(
         }
     }
 
-    fun createToken(name: String) {
+    /** Which app a key is for; empty for none. */
+    fun setTokenApp(tokenId: String, app: String) {
+        viewModelScope.launch {
+            try {
+                val changed = container.apiClient.setTokenApp(tokenId, app.trim())
+                _uiState.update { state -> state.copy(tokens = state.tokens.map { if (it.id == tokenId) changed else it }) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 405: the address is there, but this server can't change a key. 404 is a key that is gone.
+                if (e is ApiException.HttpError && e.httpCode == 405) container.serverAge.noteMissingEndpoint()
+                else _uiState.update { it.copy(tokensOfflineMessage = e.message ?: "Could not change the key") }
+            }
+        }
+    }
+
+    fun createToken(name: String, app: String = "") {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             _uiState.update { it.copy(isCreatingToken = true, tokensOfflineMessage = null) }
             try {
-                val created = container.apiClient.createToken(trimmed)
+                val created = container.apiClient.createToken(trimmed, app.trim().ifEmpty { null })
                 _uiState.update {
                     it.copy(
                         isCreatingToken = false,
@@ -255,8 +281,7 @@ class SettingsViewModel(
         _uiState.update { it.copy(isLoggingOut = true) }
         viewModelScope.launch {
             container.apiClient.logout()
-            container.pageRepository.clearAllLocalPages()
-            container.sessionStore.clearSessionForLogout()
+            container.forgetAccount()
             _uiState.update { it.copy(isLoggingOut = false, newlyCreatedSecretToken = null) }
             onLoggedOut()
         }

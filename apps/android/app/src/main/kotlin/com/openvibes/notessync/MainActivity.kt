@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -58,6 +59,9 @@ import com.openvibes.notessync.ui.screens.search.SearchScreen
 import com.openvibes.notessync.ui.screens.search.SearchViewModel
 import com.openvibes.notessync.ui.screens.settings.SettingsScreen
 import com.openvibes.notessync.ui.screens.settings.SettingsViewModel
+import com.openvibes.notessync.ui.screens.space.SpaceRoute
+import com.openvibes.notessync.ui.screens.tidy.TidyScreen
+import com.openvibes.notessync.ui.screens.tidy.TidyViewModel
 import com.openvibes.notessync.ui.screens.trash.TrashScreen
 import com.openvibes.notessync.ui.theme.NotesSyncTheme
 import kotlinx.coroutines.launch
@@ -136,7 +140,7 @@ private fun WorkspaceShell(
 
     val allNonPurged by container.pageRepository.observeAllNonPurged()
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    val workspaces by container.pageRepository.observeActiveWorkspaces()
+    val workspaces by container.workspaceRepository.observeActive()
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val activePages = remember(allNonPurged) { PageTreeHelper.activePages(allNonPurged) }
     val trashedPages = remember(allNonPurged) { PageTreeHelper.trashedPages(allNonPurged) }
@@ -145,6 +149,8 @@ private fun WorkspaceShell(
     val navBackStack by innerNav.currentBackStackEntryAsState()
     val currentRoute = navBackStack?.destination?.route ?: "home"
     val selectedPageId = navBackStack?.arguments?.getString("pageId")
+    val selectedSpaceId = navBackStack?.arguments?.getString("spaceId")
+    val serverIsOld by container.serverAge.isOld.collectAsStateWithLifecycle()
 
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val isExpandedTablet = screenWidthDp >= 840
@@ -152,6 +158,11 @@ private fun WorkspaceShell(
 
     LaunchedEffect(Unit) {
         container.syncCoordinator.triggerSyncNow()
+    }
+    // Each time the app comes to the front, because the server may have been updated meanwhile.
+    LifecycleStartEffect(container) {
+        val asking = scope.launch { container.serverAge.ask() }
+        onStopOrDispose { asking.cancel() }
     }
 
     fun closeDrawerIfNeeded() {
@@ -165,6 +176,11 @@ private fun WorkspaceShell(
         innerNav.navigate("editor/$pageId") {
             launchSingleTop = true
         }
+    }
+
+    fun openSpace(id: String) {
+        closeDrawerIfNeeded()
+        innerNav.navigate("space/$id") { launchSingleTop = true }
     }
 
     fun createAndOpenPage(parentId: String?, workspaceId: String? = null) {
@@ -189,6 +205,8 @@ private fun WorkspaceShell(
     }
 
     val repo = container.pageRepository
+    val spaces = container.workspaceRepository
+    val openSpaceId by rememberUpdatedState(selectedSpaceId)
     val latestPages by rememberUpdatedState(allNonPurged)
     val openPageId by rememberUpdatedState(if (currentRoute.startsWith("editor")) selectedPageId else null)
     val actions = remember(container) {
@@ -214,14 +232,26 @@ private fun WorkspaceShell(
                     offerUndo("Moved to Trash") { repo.restoreFromTrash(id) }
                 }
             },
-            createWorkspace = { name, icon -> scope.launch { repo.createWorkspace(name, icon) } },
-            renameWorkspace = { id, name -> scope.launch { repo.renameWorkspace(id, name) } },
-            setWorkspaceIcon = { id, icon -> scope.launch { repo.setWorkspaceIcon(id, icon) } },
-            deleteWorkspace = { id ->
+            createWorkspace = { name, icon -> scope.launch { spaces.create(name, icon) } },
+            renameWorkspace = { id, name -> scope.launch { spaces.rename(id, name) } },
+            setWorkspaceIcon = { id, icon -> scope.launch { spaces.setIcon(id, icon) } },
+            setWorkspaceColor = { id, color -> scope.launch { spaces.setColor(id, color) } },
+            setWorkspaceCover = { id, cover -> scope.launch { spaces.setCover(id, cover) } },
+            openSpace = ::openSpace,
+            deleteWorkspace = { id, trash ->
                 scope.launch {
-                    val deleted = repo.deleteWorkspace(id) ?: return@launch
+                    val wasOpen = openSpaceId == id
+                    // Its page leaves first, or it would show a workspace that is gone.
+                    if (wasOpen) innerNav.popBackStack("home", inclusive = false)
+                    val look = container.spaceLooks.of(id)
+                    val deleted = spaces.delete(id, trash) ?: return@launch
                     closeDrawerIfNeeded()
-                    offerUndo("${deleted.workspace.name} deleted, its pages are in Personal") { repo.bringBackWorkspace(deleted) }
+                    val pages = if (deleted.parents.isEmpty()) "" else " Its pages are in ${if (trash) "the Trash" else "Personal"}."
+                    offerUndo("“${deleted.workspace.name}” is gone.$pages") {
+                        val now = spaces.bringBack(deleted)
+                        container.spaceLooks.set(now, look)
+                        if (wasOpen) openSpace(now)
+                    }
                 }
             },
         )
@@ -242,6 +272,8 @@ private fun WorkspaceShell(
             pages = activePages,
             trashedCount = trashedPages.size,
             selectedPageId = if (currentRoute.startsWith("editor")) selectedPageId else null,
+            selectedSpaceId = selectedSpaceId,
+            serverIsOld = serverIsOld,
             currentRoute = currentRoute,
             syncStatus = syncStatus,
             actions = actions,
@@ -267,7 +299,10 @@ private fun WorkspaceShell(
             onOpenDrawer = { scope.launch { drawerState.open() } },
             drawerOpen = isExpandedTablet || drawerState.targetValue == DrawerValue.Open,
             actions = actions,
+            serverIsOld = serverIsOld,
             onRequireLogin = onRequireLogin,
+            say = { text -> scope.launch { snackbar.showSnackbar(text) } },
+            offerUndo = ::offerUndo,
         )
     }
 
@@ -307,7 +342,10 @@ private fun WorkspaceNavHost(
     onOpenDrawer: () -> Unit,
     drawerOpen: Boolean,
     actions: NoteActions,
+    serverIsOld: Boolean,
     onRequireLogin: () -> Unit,
+    say: (String) -> Unit,
+    offerUndo: (message: String, undo: suspend () -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val onOpenPage = actions.open
@@ -328,6 +366,7 @@ private fun WorkspaceNavHost(
                 syncStatus = syncStatus,
                 authExpired = authExpired,
                 showDrawerButton = showDrawerButton,
+                serverIsOld = serverIsOld,
                 onOpenDrawer = onOpenDrawer,
                 onOpenSearch = { innerNav.navigate("search") },
                 onOpenAskAi = { innerNav.navigate("ask_ai") },
@@ -353,6 +392,27 @@ private fun WorkspaceNavHost(
                 onNavigateBack = { innerNav.popBackStack() },
                 onOpenPage = onOpenPage,
                 onOpenAskAiForPage = { pid -> innerNav.navigate("ask_ai?pageId=$pid") },
+            )
+        }
+
+        composable(
+            route = "space/{spaceId}",
+            arguments = listOf(navArgument("spaceId") { type = NavType.StringType }),
+        ) { entry ->
+            val id = entry.arguments?.getString("spaceId").orEmpty()
+            SpaceRoute(id, container, workspaces, activePages, serverIsOld, drawerOpen, actions, say, onGone = {
+                innerNav.popBackStack("home", inclusive = false)
+            }, onNavigateBack = { innerNav.popBackStack() })
+        }
+
+        composable("tidy") {
+            val vm: TidyViewModel = viewModel(factory = TidyViewModel.Factory(container))
+            val state by vm.uiState.collectAsStateWithLifecycle()
+            TidyScreen(
+                state = state,
+                onMove = { ids, name -> vm.move(ids, name) { message, undo -> offerUndo(message) { undo()?.let(say) } } },
+                onRetry = vm::load,
+                onNavigateBack = { innerNav.popBackStack() },
             )
         }
 
@@ -403,6 +463,7 @@ private fun WorkspaceNavHost(
                 viewModel = vm,
                 onNavigateBack = { innerNav.popBackStack() },
                 onLoggedOut = onRequireLogin,
+                onTidyUp = { innerNav.navigate("tidy") },
             )
         }
     }

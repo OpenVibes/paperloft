@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openvibes.notessync.data.remote.ApiTokenDto
 import com.openvibes.notessync.data.sync.SyncStatus
 import com.openvibes.notessync.util.TimeUtil
 
@@ -61,11 +62,13 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit,
     onLoggedOut: () -> Unit,
+    onTidyUp: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val clipboard = LocalClipboardManager.current
 
     var showCreateTokenDialog by remember { mutableStateOf(false) }
+    var changing by remember { mutableStateOf<ApiTokenDto?>(null) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var copiedFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -386,6 +389,7 @@ fun SettingsScreen(
                                         Text(tok.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                         Text(
                                             text = buildString {
+                                                tok.appName?.let { append("For $it · ") }
                                                 append("Created ${TimeUtil.formatRelativeTime(tok.createdAt)}")
                                                 tok.lastUsedAt?.let {
                                                     append(" · Used ${TimeUtil.formatRelativeTime(it)}")
@@ -394,6 +398,9 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                    }
+                                    if (!state.serverIsOld) {
+                                        TextButton(onClick = { changing = tok }) { Text(if (tok.appName == null) "Set app" else "Change app") }
                                     }
                                     IconButton(onClick = { viewModel.revokeToken(tok.id) }) {
                                         Icon(
@@ -404,6 +411,22 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            if (!state.serverIsOld) {
+                item(key = "settings-tidy") {
+                    SettingsCard {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Tidy up", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Pages agents wrote into Personal can move to their collections. You choose which.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(onClick = onTidyUp) { Text("Look through them") }
                         }
                     }
                 }
@@ -449,36 +472,9 @@ fun SettingsScreen(
     }
 
     if (showCreateTokenDialog) {
-        var tokenName by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showCreateTokenDialog = false },
-            title = { Text("Create API token") },
-            text = {
-                OutlinedTextField(
-                    value = tokenName,
-                    onValueChange = { tokenName = it.take(100) },
-                    label = { Text("Token name") },
-                    placeholder = { Text("e.g. Claude on Laptop") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = tokenName.isNotBlank(),
-                    onClick = {
-                        viewModel.createToken(tokenName)
-                        showCreateTokenDialog = false
-                    },
-                ) {
-                    Text("Create")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateTokenDialog = false }) { Text("Cancel") }
-            },
-        )
+        NewKeyDialog(state.knownApps, state.serverIsOld, viewModel::createToken) { showCreateTokenDialog = false }
     }
+    changing?.let { token -> KeyAppDialog(token, state.knownApps, { viewModel.setTokenApp(token.id, it) }) { changing = null } }
 
     if (showLogoutDialog) {
         AlertDialog(

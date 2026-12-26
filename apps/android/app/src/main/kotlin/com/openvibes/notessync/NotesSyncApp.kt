@@ -9,7 +9,11 @@ import com.openvibes.notessync.data.files.NoteFileFetcher
 import com.openvibes.notessync.data.local.NotesDatabase
 import com.openvibes.notessync.data.local.SessionStore
 import com.openvibes.notessync.data.remote.ApiClient
+import com.openvibes.notessync.data.remote.ServerAge
+import com.openvibes.notessync.data.repository.Makers
 import com.openvibes.notessync.data.repository.PageRepository
+import com.openvibes.notessync.data.repository.SpaceLooks
+import com.openvibes.notessync.data.repository.WorkspaceRepository
 import com.openvibes.notessync.data.sync.RoomPageSyncStore
 import com.openvibes.notessync.data.sync.SyncCoordinator
 import com.openvibes.notessync.data.sync.SyncEngine
@@ -31,6 +35,20 @@ class AppContainer(application: Application) {
     }
     val pageRepository: PageRepository by lazy {
         PageRepository(database, syncCoordinator)
+    }
+    val workspaceRepository: WorkspaceRepository by lazy {
+        WorkspaceRepository(database) { syncCoordinator.scheduleDebouncedEditSync() }
+    }
+    val serverAge: ServerAge by lazy { ServerAge { apiClient.health() } }
+    val makers: Makers by lazy { Makers(apiClient, serverAge) }
+    val spaceLooks: SpaceLooks by lazy { SpaceLooks(application) }
+
+    /** Everything that belongs to the account that signs out. */
+    suspend fun forgetAccount() {
+        pageRepository.clearAllLocalPages()
+        sessionStore.clearSessionForLogout()
+        makers.clear()
+        spaceLooks.clear()
     }
 }
 

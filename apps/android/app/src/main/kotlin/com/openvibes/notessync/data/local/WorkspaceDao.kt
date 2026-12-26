@@ -35,4 +35,7 @@ interface WorkspaceDao {
 
     @Query("UPDATE pages SET workspace_id = NULL WHERE workspace_id = :workspaceId")
     suspend fun clearWorkspaceFromPages(workspaceId: String)
+
+    @Query("UPDATE pages SET workspace_id = :to, dirty = 1, local_version = local_version + 1 WHERE workspace_id = :from")
+    suspend fun movePages(from: String, to: String)
 }

@@ -130,7 +130,7 @@ class EditorViewModel(
             combine(
                 container.pageRepository.observePage(pageId),
                 container.pageRepository.observeActivePages(),
-                container.pageRepository.observeActiveWorkspaces(),
+                container.workspaceRepository.observeActive(),
             ) { page, activePages, workspaces ->
                 Triple(page, activePages, workspaces)
             }.collect { (page, activePages, workspaces) ->

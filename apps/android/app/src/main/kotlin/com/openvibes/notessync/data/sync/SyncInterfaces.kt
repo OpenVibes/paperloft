@@ -20,6 +20,8 @@ interface PageSyncStore {
     suspend fun upsertWorkspace(workspace: WorkspaceEntity) {}
     suspend fun deleteWorkspaceById(id: String) {}
     suspend fun clearWorkspaceFromPages(workspaceId: String) {}
+    /** The pages of one workspace go to another, as an edit to push. */
+    suspend fun movePagesToWorkspace(from: String, to: String) {}
 }
 
 interface SyncRemoteApi {

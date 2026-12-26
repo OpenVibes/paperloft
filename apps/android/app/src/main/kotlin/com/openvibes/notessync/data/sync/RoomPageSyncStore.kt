@@ -35,4 +35,6 @@ class RoomPageSyncStore(
     override suspend fun deleteWorkspaceById(id: String) = wsDao.deleteById(id)
 
     override suspend fun clearWorkspaceFromPages(workspaceId: String) = wsDao.clearWorkspaceFromPages(workspaceId)
+
+    override suspend fun movePagesToWorkspace(from: String, to: String) = wsDao.movePages(from, to)
 }

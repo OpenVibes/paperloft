@@ -173,6 +173,18 @@ object PageTreeHelper {
         return plain.take(maxLength).trimEnd() + "…"
     }
 
+    /** The first [n] lines as plain text, for a card: without tables, code, pictures and list marks. */
+    fun firstLines(content: String, n: Int = 2): String = content.lineSequence()
+        .map { it.trim() }
+        .filter { line -> line.isNotEmpty() && NOT_TEXT.none { line.startsWith(it) } }
+        .map { stripInlineMarkdown(it.replaceFirst(LINE_MARK, "")).trim() }
+        .filter { it.isNotEmpty() }
+        .take(n)
+        .joinToString("\n")
+
+    private val NOT_TEXT = listOf("|", "```", "<!--", "---", "![", "[📄")
+    private val LINE_MARK = Regex("""^(#{1,3} |[-*] (\[[ xX]] )?|\d+\. |> ?(\[!\w+])?)""")
+
     private fun blockToPlainText(block: MarkdownBlock): String = when (block) {
         is MarkdownBlock.Heading -> stripInlineMarkdown(block.text)
         is MarkdownBlock.Paragraph -> stripInlineMarkdown(block.text)
