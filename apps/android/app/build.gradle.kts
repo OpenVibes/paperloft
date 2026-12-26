@@ -86,7 +86,7 @@ android {
             it.maxHeapSize = "2g"
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
-            for (name in listOf("paperloft.shots", "paperloft.live", "paperloft.db")) {
+            for (name in listOf("paperloft.shots", "paperloft.live", "paperloft.db", "paperloft.make")) {
                 System.getProperty(name)?.let { value -> it.systemProperty(name, value) }
             }
         }
