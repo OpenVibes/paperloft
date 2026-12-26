@@ -27,6 +27,26 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
 
     var pages: [String: Page] { lock.withLock { _pages } }
     var pushes: [[PushChange]] { lock.withLock { _pushes } }
+    var workspaces: [String: Workspace] { lock.withLock { _workspaces } }
+    var workspacePushes: [WorkspacePushChange] { lock.withLock { _wsPushes.flatMap { $0 } } }
+    /// Answers like a server from before 0.9.0, which knows no kind, app, color or cover of a workspace.
+    var isOld = false
+    /// What a workspace is on the wire: an old server leaves the new keys out.
+    private func sent(_ w: Workspace) -> Workspace {
+        isOld ? Workspace(id: w.id, name: w.name, icon: w.icon, sortOrder: w.sortOrder, createdAt: w.createdAt, updatedAt: w.updatedAt,
+                          purged: w.purged, rev: w.rev, seq: w.seq, known: []) : w
+    }
+
+    func seed(_ workspace: Workspace) -> Workspace {
+        lock.withLock {
+            seq += 1
+            var w = workspace
+            w.rev = max(1, w.rev)
+            w.seq = seq
+            _workspaces[w.id] = w
+            return w
+        }
+    }
     var pullSince: [Int] { lock.withLock { _pullSince } }
 
     func seed(_ page: Page) -> Page {
@@ -64,11 +84,25 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
         for wc in workspaces {
             lock.withLock {
                 seq += 1
-                let rev = (_workspaces[wc.id]?.rev ?? 0) + 1
-                let w = Workspace(id: wc.id, name: wc.name, icon: wc.icon, sortOrder: wc.sortOrder,
-                                  createdAt: wc.createdAt, updatedAt: wc.updatedAt, purged: wc.purged, rev: rev, seq: seq)
+                let old = _workspaces[wc.id]
+                var w = Workspace(id: wc.id, name: wc.name, icon: wc.icon, sortOrder: wc.sortOrder,
+                                  createdAt: wc.createdAt, updatedAt: wc.updatedAt, purged: wc.purged, rev: (old?.rev ?? 0) + 1, seq: seq,
+                                  kind: old?.kind ?? wc.kind, appName: old == nil ? wc.appName : old?.appName,
+                                  color: wc.known.contains(.color) ? wc.color : old?.color, cover: wc.known.contains(.cover) ? wc.cover : old?.cover)
+                if old == nil, let app = wc.appName, _workspaces.values.contains(where: { !$0.purged && $0.isCollection(of: app) }) {
+                    w.kind = .own
+                    w.appName = nil
+                }
                 _workspaces[w.id] = w
-                wsResults.append(WorkspacePushResult(id: w.id, status: .applied, workspace: w))
+                if w.purged {
+                    for p in _pages.values where p.workspaceId == w.id {
+                        seq += 1
+                        _pages[p.id]!.workspaceId = nil
+                        _pages[p.id]!.rev += 1
+                        _pages[p.id]!.seq = seq
+                    }
+                }
+                wsResults.append(WorkspacePushResult(id: w.id, status: .applied, workspace: sent(w)))
             }
         }
         var results: [PushResult] = []
@@ -76,7 +110,7 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
             let current = lock.withLock { _pages[c.id] }
             func fields(_ base: Page) -> Page {
                 var p = base
-                p.parentId = c.parentId; p.workspaceId = c.workspaceId; p.title = c.title; p.icon = c.icon; p.content = c.content
+                p.parentId = c.parentId; p.workspaceId = c.workspaceId; p.title = c.title; p.icon = c.icon; p.cover = c.cover; p.content = c.content
                 p.sortOrder = c.sortOrder; p.isFavorite = c.isFavorite; p.createdAt = c.createdAt
                 p.updatedAt = c.updatedAt; p.deletedAt = c.deletedAt; p.purged = c.purged
                 return p
@@ -104,9 +138,12 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
                                 sortOrder: c.sortOrder + 1, createdAt: .now, rev: 1)
                 results.append(PushResult(id: c.id, status: .conflict, page: bump(p), conflictCopy: bump(copy)))
             case .apply:
+                // Behind: the server's own change of the place wins, as it was made last (its release of a deleted workspace).
+                let behind = c.baseRev < (current?.rev ?? 0) && c.baseRev > 0
                 var p = fields(current ?? Page(id: c.id))
+                if behind, let current { p.workspaceId = current.workspaceId }
                 p.rev = (current?.rev ?? 0) + 1
-                results.append(PushResult(id: c.id, status: .applied, page: bump(p)))
+                results.append(PushResult(id: c.id, status: behind ? .merged : .applied, page: bump(p)))
             }
         }
         return PushResponse(results: results, workspaceResults: wsResults, cursor: lock.withLock { seq })
@@ -116,7 +153,7 @@ final class FakeServer: SyncAPI, @unchecked Sendable {
         lock.withLock { _pullSince.append(since) }
         if let failure { throw failure }
         let all = lock.withLock { _pages.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq } }
-        let allWS = lock.withLock { _workspaces.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq } }
+        let allWS = lock.withLock { _workspaces.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq }.map(sent) }
         let size = min(limit, pullPageSize ?? limit)
         let batch = Array(all.prefix(size))
         let maxSeq = max(since, max(batch.last?.seq ?? since, allWS.last?.seq ?? since))

@@ -112,9 +112,10 @@ public actor APIClient: SyncAPI {
         return try await get("tokens", as: R.self).tokens
     }
 
-    public func createToken(name: String) async throws -> CreatedAPIToken {
-        struct Body: Encodable { var name: String }
-        let data = try await perform("POST", "tokens", body: try encoder.encode(Body(name: name)))
+    /// `app` is the app the key is for; an older server ignores it.
+    public func createToken(name: String, app: String? = nil) async throws -> CreatedAPIToken {
+        struct Body: Encodable { var name: String; var appName: String? }
+        let data = try await perform("POST", "tokens", body: try encoder.encode(Body(name: name, appName: app)))
         return try decode(CreatedAPIToken.self, data)
     }
 
@@ -244,7 +245,11 @@ public actor APIClient: SyncAPI {
 
     // MARK: Plumbing
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type, timeout: TimeInterval = 25) async throws -> T {
+    func send<B: Encodable, T: Decodable>(_ method: String, _ path: String, _ body: B, as type: T.Type) async throws -> T {
+        try decode(type, try await perform(method, path, body: try encoder.encode(body)))
+    }
+
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], as type: T.Type, timeout: TimeInterval = 25) async throws -> T {
         let data = try await perform("GET", path, query: query, timeout: timeout)
         return try decode(type, data)
     }

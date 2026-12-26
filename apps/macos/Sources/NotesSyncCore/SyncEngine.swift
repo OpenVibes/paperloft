@@ -109,28 +109,27 @@ public actor SyncEngine {
         let dirty = store.dirtyPages()
         guard !dirtyWS.isEmpty || !dirty.isEmpty else { return }
         let deviceId = store.deviceId
-        if !dirtyWS.isEmpty {
-            var wsIndex = 0
-            while wsIndex < dirtyWS.count {
-                let wsBatch = Array(dirtyWS[wsIndex..<min(wsIndex + Self.pushBatchSize, dirtyWS.count)])
-                wsIndex += Self.pushBatchSize
-                try await pushWorkspaces(wsBatch, deviceId: deviceId, &report)
-            }
-        }
+        // A deletion goes last. The server then releases the pages of that workspace itself, and that would win
+        // over a page that was moved out of it, or brought back, before this push.
+        try await pushWorkspaces(dirtyWS.filter { !$0.workspace.purged }, deviceId: deviceId)
         var index = 0
         while index < dirty.count {
             let batch = Array(dirty[index..<min(index + Self.pushBatchSize, dirty.count)])
             index += Self.pushBatchSize
             try await push(batch: batch, deviceId: deviceId, isolated: false, &report)
         }
+        try await pushWorkspaces(dirtyWS.filter { $0.workspace.purged }, deviceId: deviceId)
     }
 
-    private func pushWorkspaces(_ wsBatch: [LocalWorkspace], deviceId: String, _ report: inout SyncReport) async throws {
-        let versions = Dictionary(wsBatch.map { ($0.id, $0.localVersion) }, uniquingKeysWith: { _, b in b })
-        let response = try await api.push(deviceId: deviceId, changes: [], workspaces: wsBatch.map(WorkspacePushChange.init))
-        for res in response.workspaceResults {
-            guard let version = versions[res.id] else { continue }
-            store.applyWorkspacePushResult(res, pushedVersion: version)
+    private func pushWorkspaces(_ all: [LocalWorkspace], deviceId: String) async throws {
+        for start in stride(from: 0, to: all.count, by: Self.pushBatchSize) {
+            let batch = all[start..<min(start + Self.pushBatchSize, all.count)]
+            let versions = Dictionary(batch.map { ($0.id, $0.localVersion) }, uniquingKeysWith: { _, b in b })
+            let response = try await api.push(deviceId: deviceId, changes: [], workspaces: batch.map(WorkspacePushChange.init))
+            for res in response.workspaceResults {
+                guard let version = versions[res.id] else { continue }
+                store.applyWorkspacePushResult(res, pushedVersion: version)
+            }
         }
     }
 
@@ -266,6 +265,21 @@ public final class SyncCoordinator {
             if report.state != .syncing { lastState = report.state }
             publish()
         }
+    }
+
+    /// A whole sync, for what has to know that the server is up to date before it goes on.
+    @discardableResult
+    public func syncAndWait() async -> SyncState {
+        var state = await engine.sync().state
+        // Another sync was running and takes this request along: wait until it is through.
+        while state == .syncing {
+            try? await Task.sleep(for: .milliseconds(120))
+            if Task.isCancelled { return state }
+            state = await engine.sync().state
+        }
+        lastState = state
+        publish()
+        return state
     }
 
     public func publish() { onStatus?(status) }

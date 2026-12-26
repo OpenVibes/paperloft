@@ -1,10 +1,13 @@
 import Foundation
 
 /// A read-only snapshot of the page hierarchy and workspaces: what the sidebar, breadcrumbs, Favorites and Trash show.
-/// Pages whose parent is unknown locally are treated as top level; pages whose workspace is missing/purged fall back to Open.
+/// Pages whose parent is unknown locally are treated as top level; pages whose workspace is missing/purged fall back to Personal.
 public struct PageTree: Sendable {
     public let pages: [String: LocalPage]
+    /// The user's own ones, in sidebar order.
     public let workspaces: [LocalWorkspace]
+    /// Those of kind `app`, in sidebar order.
+    public let collections: [LocalWorkspace]
     private let workspaceByID: [String: LocalWorkspace]
     private let kids: [String: [String]]
     private let rootIDs: [String]
@@ -28,7 +31,8 @@ public struct PageTree: Sendable {
         pages = byID
 
         let liveWS = workspaces.filter { !$0.workspace.purged }.sorted(by: PageTree.workspaceOrder)
-        self.workspaces = liveWS
+        self.workspaces = liveWS.filter { !$0.workspace.isCollection }
+        collections = liveWS.filter { $0.workspace.isCollection }
         var wsMap: [String: LocalWorkspace] = [:]
         for w in liveWS { wsMap[w.id] = w }
         workspaceByID = wsMap
@@ -55,9 +59,11 @@ public struct PageTree: Sendable {
     }
 
     public func page(_ id: String) -> LocalPage? { pages[id] }
+    /// A workspace or a collection.
     public func workspace(_ id: String) -> LocalWorkspace? { workspaceByID[id] }
+    public var hasWorkspaces: Bool { !workspaceByID.isEmpty }
 
-    /// The workspace a page effectively lives in (inherited from its root ancestor; nil = Open).
+    /// The workspace a page effectively lives in (inherited from its root ancestor; nil = Personal).
     public func effectiveWorkspaceId(of id: String) -> String? {
         guard let p = pages[id] else { return nil }
         let root = ancestors(of: id).first ?? p
