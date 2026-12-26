@@ -172,3 +172,24 @@ test('tree: collections are apart from workspaces and found by their app', () =>
   assert.deepEqual([t.spaceOf('a'), t.spaceOf('b'), t.spaceOf('d')], ['app', 'own', null]);
   assert.deepEqual(t.roots(null).map((x) => x.id), ['c', 'd']);
 });
+
+test('sync: deleted workspaces are sent after the pages that were moved out of them', async () => {
+  globalThis.addEventListener ??= () => {};
+  globalThis.removeEventListener ??= () => {};
+  globalThis.document ??= { hidden: false, addEventListener() {}, removeEventListener() {} };
+  const { Sync } = await import(new URL('../app/web/app/js/sync.js', import.meta.url));
+  const store = Object.assign(new EventTarget(), {
+    meta: { device: 'd', cursor: 0 },
+    dirty: (kind) => (kind === 'pages' ? [{ id: 'page', workspace_id: 'new' }] : [{ id: 'old', purged: true }, { id: 'new', purged: false }]),
+    applyPush() {}, applyPull() {},
+  });
+  const sent = [], real = globalThis.fetch;
+  globalThis.fetch = async (url, o) => {
+    if (o.method === 'POST') { const b = JSON.parse(o.body); sent.push([...b.changes, ...(b.workspaces ?? [])].map((r) => r.id).join()); }
+    return new Response(JSON.stringify({ results: [], workspace_results: [], pages: [], workspaces: [], cursor: 0, has_more: false }));
+  };
+  const sync = new Sync(store, () => {});
+  try { await sync.run(); } finally { sync.stop(); globalThis.fetch = real; }
+  assert.equal(sync.state, 'synced');
+  assert.deepEqual(sent, ['new', 'page', 'old']);
+});

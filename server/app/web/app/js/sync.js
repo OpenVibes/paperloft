@@ -71,11 +71,18 @@ export class Sync extends EventTarget {
 
   async #push() {
     const device_id = this.store.meta.device;
-    for (const batch of chunks(this.store.dirty('spaces'))) {
+    await this.#pushSpaces(device_id, (w) => !w.purged);
+    for (const batch of chunks(this.store.dirty('pages'))) await this.#pushPages(device_id, batch);
+    // Deleted ones last: the server then moves what is still inside to Personal, and that would win
+    // over a page that was moved out of it here before.
+    await this.#pushSpaces(device_id, (w) => w.purged);
+  }
+
+  async #pushSpaces(device_id, which) {
+    for (const batch of chunks(this.store.dirty('spaces').filter(which))) {
       const res = await post('/sync/push', { device_id, changes: [], workspaces: batch.map(spaceOut) });
       this.#apply('spaces', batch, res.workspace_results);
     }
-    for (const batch of chunks(this.store.dirty('pages'))) await this.#pushPages(device_id, batch);
   }
 
   async #pushPages(device_id, batch) {

@@ -426,7 +426,9 @@ whose `seq > since`, ordered by `seq` over the shared sequence. `cursor` is the 
 covered by this batch (or `since` if empty). Repeat while `has_more`.
 
 ### 5.4 Client algorithm
-1. **Push** all dirty pages (batches of ≤100). For each result: replace the local page with
+1. **Push** all dirty records (batches of ≤100): workspaces that exist, then pages, then deleted
+   workspaces. Deleting one makes the server move the pages still in it to Personal, which would win
+   over a page the user had moved out before. For each result: replace the local page with
    `result.page` and set `base_rev = page.rev`; clear `dirty` **only if** `local_version` has not
    changed since the push began (otherwise keep the local edits, keep `dirty`, and set
    `base_rev = page.rev` so the next push merges server-side). Insert `conflict_copy` if present.
