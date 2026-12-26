@@ -3,8 +3,8 @@
 # run only, then cached in AppIcon.icns; delete it after changing brand/make-brand.py) needs Pillow: pip3 install pillow
 set -e
 cd "$(dirname "$0")"
-VERSION=0.8.0
-BUILD=14
+VERSION=0.9.0
+BUILD=15
 APP="dist/app.noindex/Paperloft.app"   # Spotlight skips *.noindex, so only the installed app shows up
 DMG="dist/Paperloft-$VERSION.dmg"
 

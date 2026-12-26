@@ -4,7 +4,8 @@ import NotesSyncCore
 
 /// Development aid: `NOTESSYNC_PERF=/path/copy-of-notes.sqlite` opens a *copy* of a notes database (no
 /// server, nothing syncs), measures how long the biggest pages take to open, scroll and type in, prints
-/// one line per page and quits. `NOTESSYNC_PERF_PAGES=3` limits how many pages.
+/// one line per page and quits. `NOTESSYNC_PERF_PAGES=3` limits how many pages, `NOTESSYNC_PERF_MODE=lists`
+/// measures the sidebar and a workspace's page instead.
 enum Perf {
     static var path: String? { ProcessInfo.processInfo.environment["NOTESSYNC_PERF"] }
     static var isActive: Bool { path != nil }
@@ -81,6 +82,7 @@ enum Perf {
                 print("open \(pair.page.displayTitle): \(ms(a / 15)) ms, small page: \(ms(b / 15)) ms")
                 exit(0)
             }
+            if ProcessInfo.processInfo.environment["NOTESSYNC_PERF_MODE"] == "lists" { await runLists(model, window: window) { await settle($0) } }
             if ProcessInfo.processInfo.environment["NOTESSYNC_PERF_MODE"] == "type" {
                 _ = await open(big.filter { only == nil || $0.page.title.contains(only!) }[0].id)
                 await settle()
@@ -156,5 +158,82 @@ enum Perf {
             }
             exit(0)
         }
+    }
+}
+
+/// `NOTESSYNC_PERF_MODE=lists`: how long the sidebar takes to open the biggest workspace and to scroll.
+extension Perf {
+    @MainActor
+    static func runLists(_ model: AppModel, window: NSWindow, settle: @MainActor (CFTimeInterval) async -> Void) async {
+        /// Draws what is waiting and returns how long the main thread was busy.
+        func draw(_ change: () -> Void) async -> CFTimeInterval {
+            let t = CACurrentMediaTime()
+            change()
+            await Task.yield()
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            var busy = CACurrentMediaTime() - t
+            var last = CACurrentMediaTime()
+            let end = last + 0.3
+            while CACurrentMediaTime() < end {
+                try? await Task.sleep(for: .milliseconds(2))
+                let now = CACurrentMediaTime()
+                if now - last > 0.010 { busy += now - last }
+                last = now
+            }
+            return busy
+        }
+        func scrollers() -> [NSScrollView] {
+            var all: [NSScrollView] = [], stack = [window.contentView!]
+            while let v = stack.popLast() { if let s = v as? NSScrollView { all.append(s) }; stack += v.subviews }
+            return all
+        }
+        func scroll(_ s: NSScrollView) async -> (CFTimeInterval, CFTimeInterval) {
+            let h = max(0, (s.documentView?.frame.height ?? 0) - s.contentView.bounds.height)
+            var times: [CFTimeInterval] = []
+            for i in 0..<60 {
+                let t = CACurrentMediaTime()
+                s.contentView.scroll(to: NSPoint(x: 0, y: h * Double(i) / 59))
+                s.reflectScrolledClipView(s.contentView)
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                CATransaction.flush()
+                times.append(CACurrentMediaTime() - t)
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            return (times.reduce(0, +) / 60, times.max()!)
+        }
+        let all = model.store.liveWorkspaces().sorted { model.tree.pageCount(inWorkspace: $0.id) > model.tree.pageCount(inWorkspace: $1.id) }
+        guard let big = all.first else { print("no workspaces"); return }
+        print("biggest: \(model.tree.pageCount(inWorkspace: big.id)) pages")
+        var opens: [CFTimeInterval] = []
+        for _ in 0..<8 {
+            _ = await draw { model.collapsedWorkspaces.insert(big.id) }
+            await settle(0.15)
+            opens.append(await draw { model.collapsedWorkspaces.remove(big.id) })
+            await settle(0.15)
+        }
+        print("sidebar, open it: \(ms(opens.sorted()[4])) ms")
+        var refresh = 0.0
+        for _ in 0..<10 { refresh += await draw { model.refreshTree() } }
+        print("sidebar, a sync came in: \(ms(refresh / 10)) ms")
+        if let side = scrollers().filter({ $0.frame.width < 400 }).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) {
+            let (mean, worst) = await scroll(side)
+            print("sidebar, scroll: \(ms(mean)) ms a step, worst \(ms(worst)) ms, \(Int(side.documentView?.frame.height ?? 0)) pt high")
+        }
+        for mode in [SpaceLook.Mode.cards, .list] {
+            model.store.setLook(SpaceLook(mode: mode, sort: .index), of: big.id)
+            model.openWorkspace(big.id)
+            await settle(0.3)
+            model.select(.trash)
+            await settle(0.3)
+            let t = await draw { model.openWorkspace(big.id) }
+            await settle(0.3)
+            guard let s = scrollers().filter({ $0.frame.width > 500 }).max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else { continue }
+            let (mean, worst) = await scroll(s)
+            print("as a page, \(mode.rawValue): opens in \(ms(t)) ms, scrolls \(ms(mean)) ms a step, worst \(ms(worst)) ms, \(Int(s.documentView?.frame.height ?? 0)) pt high")
+        }
+        exit(0)
     }
 }

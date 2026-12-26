@@ -22,7 +22,11 @@ error, how many changes are pending and when it last synced. Click it to sync no
 
 - **Sidebar**: Search (⌘K), Favorites, the page tree (disclosure arrows; drag to reorder, drop on a page
   to nest, drop on Trash to delete; context menu: New sub-page, Rename, Change icon, Favorite,
-  Duplicate, Move to Trash), New page (⌘N), Trash, Settings (⌘,), sync status.
+  Duplicate, Move to Trash), New page (⌘N), Trash, Settings (⌘,), sync status. **Collections**, the pages your
+  apps write, have their own section below Personal once there is one.
+- **A workspace or collection as a page**: the arrow button on its row, its right-click menu, or ⌥⌘O. Cards or a
+  list, sorting, search, a cover and a color. Deleting one asks whether its pages go to Personal or the Trash;
+  ⌘Z brings everything back.
 - **Editor**: emoji icon + large title, then blocks over the contract's Markdown subset: headings,
   paragraphs, bulleted / numbered / to-do lists (nested), quotes, callouts (note, tip, important,
   warning, caution), code, dividers, images (preview of the URL) and tables (raw text). Everything is
@@ -141,17 +145,22 @@ are in the login Keychain (service `com.openvibes.notessync`). Logging out remov
 
 ## Development aids
 
-- `NOTESSYNC_SNAPSHOT=/tmp/shot.png [NOTESSYNC_SNAPSHOT_SCENE=page|tall|pdf|table|table-width|ai|switcher|trash|settings|settings-ai|login]
-  .build/debug/Paperloft` starts on a throw-away database of sample pages, saves a picture of the window and quits
+- `NOTESSYNC_SNAPSHOT=/tmp/shot.png [NOTESSYNC_SNAPSHOT_SCENE=page|tall|pdf|table|table-width|ai|switcher|trash|settings|settings-ai|login|
+  collections|collection-cards|collection-list|collection-one|collection-empty|collection-300|workspace-tint|
+  collection-delete|collection-keys|collection-tidy] [NOTESSYNC_SNAPSHOT_LOOK=light|dark] .build/debug/NotesSync` starts on a throw-away database of sample pages, saves a picture of the window and quits
   (no screen-recording permission needed).
 - `NOTESSYNC_PERF=/tmp/copy.sqlite` measures opening, scrolling and typing on the biggest pages of a **copy** of a notes
   database (make one with `sqlite3 notes.sqlite "VACUUM INTO '/tmp/copy.sqlite'"`). `NOTESSYNC_PERF_PAGES=3`,
-  `NOTESSYNC_PERF_ONLY=<title>`, `NOTESSYNC_PERF_MODE=open|type` (loops for a profiler).
+  `NOTESSYNC_PERF_ONLY=<title>`, `NOTESSYNC_PERF_MODE=open|type` (loops for a profiler),
+  `NOTESSYNC_PERF_MODE=lists` (the sidebar and the page of the biggest workspace).
 - `NOTESSYNC_QUIET=1` with any of these: no Dock icon, no focus taken, the window at the edge of the screen.
-- `NOTESSYNC_SELFTEST=1 .build/debug/Paperloft` drives the real editor (typing, Return, Backspace, shortcuts,
+- `NOTESSYNC_SELFTEST=1 .build/debug/NotesSync` drives the real editor (typing, Return, Backspace, shortcuts,
   slash menu, bold, undo, paste) in a real window and prints PASS/FAIL. `NOTESSYNC_SELFTEST=live
   NOTESSYNC_LIVE_URL=http://host:8800` does the same against a server: register, edit, autosync, remote edit,
-  AI, log out.
+  collections with a second client, AI, log out.
+- Before a version with a new database goes out, try it on a **copy** of real notes. This opens the copy, syncs it
+  with a stand-in filled from the copy itself, and prints counts and yes or no, never a title or a text:
+  `NOTESSYNC_UPGRADE_DB=/tmp/copy.sqlite swift test --filter UpgradeCheckTests/testACopy`
 
 ## Limits in v0.1
 
